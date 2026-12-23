@@ -99,7 +99,19 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread. Opus if the probe results contradict the docs.
 
 ### M4. WireGuard container, firewall and peer script
-- [ ] Done
+- [x] Done (2026-12-23), checked in CI and by breaking the firewall on purpose
+
+**Checked:** the integration test passes in CI with the kernel's WireGuard and with the userspace fallback: 49 checks each. It covers every item in "Verify" below, plus: services on the listed ports reachable only from the tunnel and only on the tunnel address, the server key and peers surviving a restart, and the container restarting itself when its firewall is deleted.
+
+**Does the test really test the firewall?** Each rule was removed in turn and the test rerun. Removing the private-range rule, the tunnel-services rule, the public-side rule or the routing rule each made the test fail, as it should. Two things came out of this:
+- The first version of the "outsider cannot route through the server" check could not fail, because Docker's own rules blocked that path in the test network. It was rewritten and now fails when the rule is removed.
+- Removing only the peer-isolation rule does not fail the test, because the private-range rule also covers the tunnel's addresses (10.8.0.x is inside 10.0.0.0/8). With both removed the test fails. The explicit rule stays as a second layer.
+
+**Not checked:** a real phone connecting over the internet (M6), IPv6 (the test hosts have none; the rule is one line, dropped before anything else), and Docker on macOS (M12).
+
+**Changed from the plan:** nftables instead of iptables (one file, loaded in one atomic step, IPv4 and IPv6 together). `init.sh` creates `.env` but has no secrets to generate yet; those arrive with AdGuard (M5) and ntfy (M8). Files beyond the list: `server/wireguard/{settings,peer,health}.sh`, `server/scripts/list-peers.sh`, `server/test/{Dockerfile,client-up.sh}`.
+
+**Decision for you:** Alpine packages inside the image are not pinned to exact versions (the base image is, by digest). Reason and trade-off are in ARCHITECTURE.md section 10.
 
 **Goal:** the tunnel, and the firewall that keeps everything else private.
 

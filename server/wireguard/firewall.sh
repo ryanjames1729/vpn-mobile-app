@@ -59,7 +59,9 @@ table inet homeshield {
     iifname != "$WG_IF" drop
     ip saddr != $WG_SUBNET drop
 
-    # Peers do not talk to each other.
+    # Peers do not talk to each other. The private-range rule below covers
+    # this too while the tunnel subnet sits inside 10.0.0.0/8; this rule makes
+    # it hold wherever the subnet is.
     oifname "$WG_IF" drop
 
     # No path to private networks: the home LAN, Docker's networks, carrier

@@ -34,7 +34,10 @@ SERVER_TUNNEL=10.8.0.1
 INTERNET=198.18.0.10
 SERVER_ON_INTERNET=198.18.0.2
 LAN=10.99.0.10
-SERVER_ON_LAN=10.99.0.2
+SCANNER=198.18.1.20
+# Addresses outside every Docker network, for the routing check further down.
+FAR_TARGET=203.0.113.10
+FAR_SCANNER=203.0.113.20
 
 passed=0
 failed=0
@@ -134,8 +137,8 @@ echo "== before the tunnel is up"
 expect_silence "client cannot reach the internet target without the tunnel" "$(tcp_reply client1 $INTERNET 8080)"
 
 echo "== tunnel"
-inside client1 client-up 10.8.0.0/24 198.18.0.0/24 10.99.0.0/24 <"$work/phone.conf"
-inside client2 client-up 10.8.0.0/24 198.18.0.0/24 10.99.0.0/24 <"$work/laptop.conf"
+inside client1 client-up 10.8.0.0/24 198.18.0.0/24 10.99.0.0/24 203.0.113.0/24 <"$work/phone.conf"
+inside client2 client-up 10.8.0.0/24 198.18.0.0/24 10.99.0.0/24 203.0.113.0/24 <"$work/laptop.conf"
 must_work "phone reaches the server through the tunnel" inside client1 ping -c 2 -W 3 $SERVER_TUNNEL
 must_work "laptop reaches the server through the tunnel" inside client2 ping -c 2 -W 3 $SERVER_TUNNEL
 handshake="$(inside client1 wg show wg0 latest-handshakes | awk '{ print $2 }')"
@@ -169,16 +172,24 @@ open_tcp="$(inside scanner nmap -Pn -n -sT -p- --min-rate 3000 --max-retries 1 -
 expect_silence "a full TCP scan of the server finds no open port" "$open_tcp"
 expect_silence "outside cannot reach DNS over UDP" "$(udp_reply scanner $SERVER_PUBLIC 53)"
 expect_silence "outside cannot reach UDP 9999" "$(udp_reply scanner $SERVER_PUBLIC 9999)"
-# Give the scanner routes through the server, and the targets routes back, so
-# that the only thing standing between them is the server's firewall.
 inside scanner ip route add 10.8.0.0/24 via $SERVER_PUBLIC
-inside scanner ip route add 10.99.0.0/24 via $SERVER_PUBLIC
-inside scanner ip route add 198.18.0.0/24 via $SERVER_PUBLIC
-inside internet ip route add 198.18.1.0/24 via $SERVER_ON_INTERNET
-inside lan ip route add 198.18.1.0/24 via $SERVER_ON_LAN
 expect_silence "outside cannot reach the tunnel address, even with a route to it" "$(tcp_reply scanner $SERVER_TUNNEL 3000)"
-expect_silence "outside cannot use the server as a router to the LAN" "$(tcp_reply scanner $LAN 8080)"
-expect_silence "outside cannot use the server as a router to the internet" "$(tcp_reply scanner $INTERNET 8080)"
+
+# Can an outsider use the server as a router? Docker's own host rules block
+# traffic between its networks when it is addressed to a container's Docker
+# address, which would make this check pass whatever our firewall did. So both
+# ends use an extra address Docker knows nothing about, with routes through
+# the server in both directions. The only thing left in the way is our
+# firewall. (Checked by removing the rule: this check then fails.)
+inside internet ip addr add $FAR_TARGET/32 dev lo
+inside internet ip route add $FAR_SCANNER/32 via $SERVER_ON_INTERNET
+inside scanner ip addr add $FAR_SCANNER/32 dev lo
+inside scanner ip route add $FAR_TARGET/32 via $SERVER_PUBLIC
+inside wireguard ip route add $FAR_TARGET/32 via $INTERNET
+inside wireguard ip route add $FAR_SCANNER/32 via $SCANNER
+expect_reply "the far target is routable through the server (reached from the tunnel)" "from-$SERVER_ON_INTERNET" "$(tcp_reply client1 $FAR_TARGET 8080)"
+expect_silence "outside cannot use the server as a router" \
+  "$(inside scanner ncat --recv-only -w 3 -s $FAR_SCANNER $FAR_TARGET 8080 2>/dev/null || true)"
 must_work "the tunnel still works after the scan" inside client1 ping -c 1 -W 3 $SERVER_TUNNEL
 
 echo "== removing a peer"

@@ -57,8 +57,6 @@ services:
     image: homeshield/test-tools:local
     init: true
     stop_grace_period: 1s
-    cap_add:
-      - NET_ADMIN
     networks:
       lan:
         ipv4_address: 10.99.0.10
