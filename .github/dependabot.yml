@@ -1,7 +1,6 @@
 # Dependabot keeps pinned versions moving. Each ecosystem is added in the
 # milestone that creates its directory, so Dependabot never reports a missing
 # manifest:
-#   M3  gradle          /android
 #   M4  docker          /server/wireguard
 #   M4  docker-compose  /server
 #   M7  gomod, docker   /server/api
@@ -16,3 +15,10 @@ updates:
       interval: weekly
     commit-message:
       prefix: ci
+
+  - package-ecosystem: gradle
+    directory: /android
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: android

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Window theme only. All visible UI is drawn by Compose. -->
+    <style name="Theme.Homeshield" parent="android:Theme.Material.NoActionBar" />
+</resources>

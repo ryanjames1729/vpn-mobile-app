@@ -52,5 +52,38 @@ jobs:
       - name: Test the pin checker
         run: scripts/test-check-pins.sh
 
+      - name: Test the version code script
+        run: scripts/version-code.sh --self-test
+
       - name: Check that actions and images are pinned
         run: scripts/check-pins.sh
+
+  android:
+    name: Android build, tests and lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Verify the Gradle wrapper is genuine
+        run: scripts/verify-gradle-wrapper.sh
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Unit tests, lint and release build (unsigned)
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+
+      - name: Check the APK's permissions against the documented table
+        run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release-unsigned.apk

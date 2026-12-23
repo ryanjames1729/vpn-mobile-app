@@ -1,0 +1,122 @@
+name: Release
+
+# Builds, signs and publishes the Android app. Runs only when a version tag is
+# pushed, or when started by hand from the Actions tab with a version number.
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, for example 0.0.1 (no leading v)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Signed APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      # Needed to create the GitHub Release. Nothing else is granted.
+      contents: write
+    env:
+      # Inputs reach the scripts as environment variables, never by being
+      # pasted into a command line.
+      INPUT_VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$INPUT_VERSION"
+          fi
+          code="$(scripts/version-code.sh "$version")"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "A release named v$version already exists. Choose a higher version." >&2
+            exit 1
+          fi
+          echo "HS_VERSION=$version" >> "$GITHUB_ENV"
+          echo "HS_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "Releasing $version (versionCode $code)"
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Verify the Gradle wrapper is genuine
+        run: scripts/verify-gradle-wrapper.sh
+
+      - name: Install Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
+
+      - name: Unit tests and lint
+        working-directory: android
+        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:lintDebug
+
+      - name: Decode the signing keystore
+        env:
+          HS_KEYSTORE_BASE64: ${{ secrets.HS_KEYSTORE_BASE64 }}
+          HS_KEYSTORE_PASSWORD: ${{ secrets.HS_KEYSTORE_PASSWORD }}
+        run: |
+          if [[ -z "$HS_KEYSTORE_BASE64" || -z "$HS_KEYSTORE_PASSWORD" ]]; then
+            echo "The secrets HS_KEYSTORE_BASE64 and HS_KEYSTORE_PASSWORD are not set. See docs/SETUP.md." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$HS_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.p12"
+
+      - name: Build the signed APK
+        working-directory: android
+        env:
+          HS_KEYSTORE_FILE: ${{ runner.temp }}/release.p12
+          HS_KEYSTORE_PASSWORD: ${{ secrets.HS_KEYSTORE_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon :app:assembleRelease \
+            -PhsVersionName="$HS_VERSION" -PhsVersionCode="$HS_VERSION_CODE"
+
+      - name: Delete the keystore from the runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.p12"
+
+      - name: Verify the signature and the signing certificate
+        run: scripts/verify-apk-signature.sh android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Check the APK's permissions against the documented table
+        run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish the GitHub Release
+        run: |
+          apk="homeshield-$HS_VERSION.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+          cert="$(scripts/verify-apk-signature.sh "$apk" | sed -n 's/^signing certificate SHA-256: //p')"
+          {
+            echo "homeshield $HS_VERSION (versionCode $HS_VERSION_CODE), built from commit $GITHUB_SHA."
+            echo
+            echo "Before installing, check both of these (docs/SETUP.md):"
+            echo
+            echo '```'
+            echo "APK SHA-256:                 $(cut -d' ' -f1 "$apk.sha256")"
+            echo "Signing certificate SHA-256: $cert"
+            echo '```'
+          } > notes.md
+          gh release create "v$HS_VERSION" "$apk" "$apk.sha256" \
+            --target "$GITHUB_SHA" --title "homeshield $HS_VERSION" --notes-file notes.md

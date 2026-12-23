@@ -1,0 +1,7 @@
+# SHA-256 fingerprint of the certificate that signs homeshield releases.
+# This is public information, not a secret. The release workflow refuses to
+# publish an APK signed by any other certificate, and docs/SETUP.md tells you
+# to compare it before installing.
+#
+# Empty until the signing key has been created (docs/SETUP.md, "Signing key").
+# Put the fingerprint on the line below, with or without colons.

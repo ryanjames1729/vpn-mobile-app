@@ -336,13 +336,14 @@ Every permission in the merged manifest must appear in this table. CI compares t
 | `QUERY_ADVANCED_PROTECTION_MODE` | Normal (to be confirmed in M3) | Read whether Advanced Protection is on |
 | `POST_NOTIFICATIONS` | Runtime | Local alerts |
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` | Normal | Not requested by homeshield directly. Merged in by WorkManager so scheduled work survives a reboot |
+| `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Signature, defined by the app itself | Not requested by homeshield directly. Added by AndroidX core as `dev.homeshield.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` so the app's own runtime-registered receivers cannot be reached by other apps. It grants nothing outside the app |
 
 Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. If the M3 probe shows that the tunnel address needs the Local Network permission after all, it is added here with its reason before it is added to the manifest.
 
 ### 8.3 Hardening
 
 - `allowBackup="false"` and no data extraction rules that include app data.
-- Exported components: the launcher activity and the enrollment link activity. Nothing else.
+- homeshield's own exported components: the launcher activity and, from M11, the enrollment link activity. Nothing else. Libraries add three more exported components, each guarded by a permission only the system holds: WorkManager's job service (`BIND_JOB_SERVICE`) and two diagnostic receivers from WorkManager and the AndroidX profile installer (`DUMP`).
 - Cleartext traffic disabled. The TLS client trusts exactly one public key.
 - Release builds are minified, not debuggable, and signed only in CI.
 - The device key never leaves the Keystore; the app stores no other secret.
