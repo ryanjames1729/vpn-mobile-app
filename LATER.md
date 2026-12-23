@@ -27,6 +27,7 @@ Requires provisioning the app as device owner over ADB, which normally means a f
 ## 4. Network
 
 - Embedded WireGuard tunnel inside the app, with per-network rules (trusted home Wi-Fi vs everything else)
+- Send DNS that tunnel clients address to other resolvers (port 53 to anywhere) to AdGuard instead of the internet, so an app with a hard-coded resolver is filtered too. Does not catch DNS-over-HTTPS. Came up in M4; not in ARCHITECTURE.md section 2.3
 - Wi-Fi posture: warn on open or WEP networks, and on a saved network name appearing with an unfamiliar BSSID
 - DNS anomaly alerts: first-seen domains, newly registered domains, known-bad lists, spikes in blocked queries
 - Stalkerware and spyware indicators: match installed packages and DNS queries against public indicator lists

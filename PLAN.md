@@ -14,7 +14,7 @@ Inputs: [SCOPE.md](SCOPE.md), [docs/VERIFICATION.md](docs/VERIFICATION.md), [LAT
 ### Made by Claude, approved with the plan
 
 3. **API in Go.** Standard library plus `modernc.org/sqlite`. One static binary, small image, few dependencies to pin.
-4. **Self-built WireGuard image** (Alpine, `wireguard-tools`, `iptables`, QR tool, userspace fallback), about 100 lines of shell that we own. The firewall in this container is the security boundary for the whole server, so I want it explicit and reviewed, not inherited. It also covers the case where the Mac's Docker VM has no WireGuard kernel module. Fallback if it proves fiddly: `linuxserver/wireguard`.
+4. **Self-built WireGuard image** (Alpine, `wireguard-tools`, `nftables`, QR tool, userspace fallback), a few hundred lines of shell that we own. The firewall in this container is the security boundary for the whole server, so I want it explicit and reviewed, not inherited. It also covers the case where the Mac's Docker VM has no WireGuard kernel module. Fallback if it proves fiddly: `linuxserver/wireguard`.
 5. **Services share the WireGuard container's network namespace** and listen on the tunnel address `10.8.0.1`. Only UDP 51820 is published. Addresses: AdGuard DNS `:53`, AdGuard admin `:3000`, API `:8443` (TLS), ntfy `:2586` (TLS).
 6. **Full tunnel on the Oracle VM**, same as the final design. Android's "block connections without VPN" only makes sense with all traffic routed, and I want the kill switch exercised from day one. Cost: your traffic exits from a datacenter address for a few weeks and some sites will add CAPTCHAs.
 7. **TLS inside the tunnel uses a self-signed certificate** generated on the server. The app learns the certificate's public-key hash at enrollment and pins it. No domain, no public CA.
@@ -122,6 +122,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 - Config template is generated from the pinned image version, then seeded on first start with the admin password hash from `.env`.
 - Encrypted upstream resolvers, a default blocklist, query log retention matching the project retention setting.
+- Carried over from M4: if Docker restarts the `wireguard` container by itself (it does when the firewall check fails), services that share its network are left attached to the old, dead network until they restart too. Nothing is exposed, but they are unreachable. M5 must make them follow a `wireguard` restart, and test it.
 
 **Verify:** integration test: a tunnel client resolves a normal name through `10.8.0.1`, gets a blocked answer for a known ad domain, and port 53 is closed from outside the tunnel. Admin page loads only from inside.
 
@@ -233,6 +234,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 - Spike first: WireGuard kernel module or userspace fallback in the Docker VM, inbound UDP through the VM, staying awake.
 - Decide with you: FileVault on (someone must log in after a power cut) or automatic login (starts unattended, disk unencrypted).
 - CGNAT check. If you are behind it, we stop and choose between keeping a cloud relay, IPv6, or Tailscale/Headscale.
+- Carried over from M4: at home, a tunnel client can address the router by its public address, and some routers answer their admin page there for traffic that comes from inside the house. The firewall blocks private ranges, not this. Test it on the real router and, if it answers, add a rule for the home's public address.
 - Migration: new server keys, new certificate, re-enroll the phone, delete the Oracle VM and its disk.
 
 **Verify (you):** acceptance check 5, which is checks 1 to 4 again on the Mac, then checks 10 and 11 again after re-enrollment.

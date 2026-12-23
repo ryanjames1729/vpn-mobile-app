@@ -87,3 +87,27 @@ jobs:
 
       - name: Check the APK's permissions against the documented table
         run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
+
+  server:
+    name: Server tunnel and firewall (${{ matrix.mode }} WireGuard)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # kernel: what the Oracle VM uses. userspace: the fallback for a host
+        # whose kernel has no WireGuard, which the MacBook's Docker VM may be.
+        mode: [kernel, userspace]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load the kernel's WireGuard
+        if: matrix.mode == 'kernel'
+        run: sudo modprobe wireguard
+
+      - name: Build the images and test the tunnel and firewall
+        env:
+          HS_TEST_MODE: ${{ matrix.mode }}
+        run: server/test/integration.sh "$HS_TEST_MODE"

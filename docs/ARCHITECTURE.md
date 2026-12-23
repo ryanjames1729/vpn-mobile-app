@@ -38,7 +38,7 @@ Two programs are written for this project: the Go API service and the Kotlin And
 
 | Service | Image | Role | Listens on |
 |---|---|---|---|
-| `wireguard` | Built here from Alpine: `wireguard-tools`, `iptables`, a QR encoder, and a userspace WireGuard fallback | Tunnel endpoint, firewall, NAT. Owns the network namespace the other three join | UDP 51820 on the public interface |
+| `wireguard` | Built here from Alpine: `wireguard-tools`, `nftables`, a QR encoder, and a userspace WireGuard fallback (`wireguard-go`) | Tunnel endpoint, firewall, NAT. Owns the network namespace the other three join | UDP 51820 on the public interface |
 | `adguard` | `adguard/adguardhome`, pinned by digest | DNS for tunnel clients, blocklists, query log | `10.8.0.1:53` (DNS), `10.8.0.1:3000` (admin) |
 | `api` | Built here from Go source, distroless base | Enrollment, check-ins, alert rules, retention | `10.8.0.1:8443` (TLS 1.3) |
 | `ntfy` | `binwiederhier/ntfy`, pinned by digest | Push alerts | `10.8.0.1:2586` (TLS), `127.0.0.1:2587` (plain, for the API only) |
@@ -58,7 +58,9 @@ The tunnel is IPv4-only in v1. Peer configs still route `::/0` into the tunnel, 
 
 ### 2.3 Firewall
 
-Loaded by the `wireguard` container before the tunnel comes up. The container refuses to report healthy if any rule fails to load. Default policy on every chain below is drop.
+Implemented in `server/wireguard/firewall.sh` as one nftables ruleset, loaded in a single atomic step by the `wireguard` container before the tunnel comes up. If the rules do not load, the container exits without creating the tunnel. While it runs it checks every 15 seconds that the rules are still in place, and its health check does the same; if they are gone it stops, and Docker restarts it with the rules loaded again. Default policy on every chain below is drop.
+
+"Public interface" below means every interface that is not the tunnel, so the rules do not depend on how Docker names or numbers its networks.
 
 **Inbound to the server:**
 
@@ -78,7 +80,7 @@ Loaded by the `wireguard` container before the tunnel comes up. The container re
 | Tunnel to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` | Drop. No path to the home LAN, the Docker networks, or a cloud metadata service (T3) |
 | Tunnel to anything else | Allow, source-NATed to the public interface |
 
-**IPv6:** all inbound and forwarded traffic dropped.
+**IPv6:** all inbound and forwarded traffic dropped by the firewall. (IPv6 is not switched off with a kernel setting, because that setting is missing on hosts without IPv6 and the container would then fail to start.)
 
 **Outbound from the server:** allowed. AdGuard needs its upstream resolvers and blocklist downloads; nothing else needs the internet. Tightening this to an allowlist is a hardening item for the Phase 4 review.
 
@@ -86,7 +88,9 @@ The CI integration test asserts these rules from both sides: a client inside the
 
 ### 2.4 WireGuard peers
 
-`add-peer.sh <name>` generates a key pair and a preshared key, appends the peer's public key and preshared key to the server config, reloads the interface, and prints the client config as a QR code and as text. **The peer's private key is not stored on the server.** If the QR code is lost, remove the peer and add it again.
+`add-peer.sh <name>` generates a key pair and a preshared key, stores the peer's public key and preshared key in its own file in the WireGuard volume, applies the change without interrupting other peers, and prints the client config as a QR code and as text (`--qr-only` leaves the text out). The peer gets the lowest free address. **The peer's private key is held in memory only, shown once, and not stored on the server.** If the QR code is lost, remove the peer and add it again.
+
+`list-peers.sh` shows each peer's name, address and last handshake time, and whether the server is using the kernel's WireGuard or the userspace fallback.
 
 `remove-peer.sh <name>` deletes the peer and reloads. This is the first step of the lost-phone runbook.
 
@@ -443,10 +447,11 @@ Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A fai
 | Control | How |
 |---|---|
 | Container images | Pinned by digest in the compose file and Dockerfiles; a CI script fails on any unpinned image |
+| Alpine packages inside our images | Installed from the pinned Alpine release's signed repositories, **not** pinned to exact versions: Alpine deletes a package version when it publishes a fix, so an exact pin would break the build on every security update. Each image records the versions it was built with in `/usr/share/homeshield/packages.txt` |
 | GitHub Actions | Pinned by commit SHA; same script checks |
 | Gradle | Version catalog with exact versions, no dynamic versions; wrapper checksum verified |
 | Go | `go.sum`; build with `-mod=readonly` |
-| Updates | Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions |
+| Updates | Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions. It does not cover Alpine packages; rebuilding the image picks up their fixes |
 | Secrets | gitleaks in CI on every push; `.env` and keystores gitignored |
 | Release | Tag-triggered workflow only. Builds, signs with the keystore from secrets, verifies with `apksigner`, publishes the APK and its SHA-256 |
 | Install | `adb install`. SETUP.md records the signing certificate fingerprint to compare against |

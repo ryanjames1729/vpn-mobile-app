@@ -1,8 +1,7 @@
 # Dependabot keeps pinned versions moving. Each ecosystem is added in the
 # milestone that creates its directory, so Dependabot never reports a missing
 # manifest:
-#   M4  docker          /server/wireguard
-#   M4  docker-compose  /server
+#   M5  docker-compose  /server   (the first image pulled rather than built)
 #   M7  gomod, docker   /server/api
 #
 # Not covered by Dependabot, update by hand: the gitleaks version and checksum
@@ -22,3 +21,13 @@ updates:
       interval: weekly
     commit-message:
       prefix: android
+
+  # The Alpine base image of the WireGuard container and of the test tools.
+  - package-ecosystem: docker
+    directories:
+      - /server/wireguard
+      - /server/test
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: server

@@ -1,0 +1,110 @@
+# Test-only additions to compose.yaml. Used by test/integration.sh; never
+# deployed. It puts the real wireguard container between three fake networks:
+#
+#   "default"  198.18.0.0/24  stands in for the internet
+#   "clients"  198.18.1.0/24  where the phone and an outside scanner live
+#   "lan"      10.99.0.0/24   stands in for a home LAN (a private range)
+#
+# 198.18.0.0/15 is reserved for network testing and is not a private range,
+# so the firewall treats it as it would treat the internet.
+services:
+  wireguard:
+    networks:
+      default:
+        ipv4_address: 198.18.0.2
+      clients:
+        ipv4_address: 198.18.1.2
+      lan:
+        ipv4_address: 10.99.0.2
+
+  # Stands in for AdGuard, the API and ntfy: listeners inside the wireguard
+  # container's network, on the ports those services will use, plus one port
+  # (9999) and ntfy's internal port (2587) that no rule allows.
+  services:
+    build: ./test
+    image: homeshield/test-tools:local
+    init: true
+    network_mode: service:wireguard
+    depends_on:
+      wireguard:
+        condition: service_healthy
+    stop_grace_period: 1s
+    command:
+      - sh
+      - -c
+      - |
+        for port in 53 3000 8443 2586 2587 9999; do
+          ncat -lk -p "$$port" --sh-exec "echo tcp-$$port" &
+        done
+        for port in 53 9999; do
+          ncat -luk -p "$$port" --sh-exec "echo udp-$$port" &
+        done
+        wait
+
+  internet:
+    image: homeshield/test-tools:local
+    init: true
+    stop_grace_period: 1s
+    cap_add:
+      - NET_ADMIN
+    networks:
+      default:
+        ipv4_address: 198.18.0.10
+    # Replies with the address the connection came from, to show source NAT.
+    command: ["ncat", "-lk", "-p", "8080", "--sh-exec", "echo from-$$NCAT_REMOTE_ADDR"]
+
+  lan:
+    image: homeshield/test-tools:local
+    init: true
+    stop_grace_period: 1s
+    cap_add:
+      - NET_ADMIN
+    networks:
+      lan:
+        ipv4_address: 10.99.0.10
+    command: ["ncat", "-lk", "-p", "8080", "--sh-exec", "echo lan"]
+
+  client1: &client
+    image: homeshield/test-tools:local
+    init: true
+    stop_grace_period: 1s
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      HS_WG_USERSPACE: ${HS_WG_USERSPACE:-auto}
+    networks:
+      clients:
+        ipv4_address: 198.18.1.11
+
+  client2:
+    <<: *client
+    networks:
+      clients:
+        ipv4_address: 198.18.1.12
+
+  # Outside the tunnel, on the same network as the server's public side.
+  scanner:
+    image: homeshield/test-tools:local
+    init: true
+    stop_grace_period: 1s
+    cap_add:
+      - NET_ADMIN
+    networks:
+      clients:
+        ipv4_address: 198.18.1.20
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: 198.18.0.0/24
+  clients:
+    ipam:
+      config:
+        - subnet: 198.18.1.0/24
+  lan:
+    ipam:
+      config:
+        - subnet: 10.99.0.0/24

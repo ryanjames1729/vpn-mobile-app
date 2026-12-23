@@ -1,0 +1,53 @@
+# homeshield server. See docs/ARCHITECTURE.md section 2.
+#
+# Start with:  scripts/init.sh <public address>   (once)
+#              docker compose up -d --build
+#
+# The wireguard container owns the network that every other service joins.
+# Only one port is published: WireGuard's UDP port.
+name: homeshield
+
+services:
+  wireguard:
+    build: ./wireguard
+    image: homeshield/wireguard:local
+    restart: unless-stopped
+    init: true
+    environment:
+      HS_PUBLIC_ENDPOINT: ${HS_PUBLIC_ENDPOINT:?HS_PUBLIC_ENDPOINT is not set. Run scripts/init.sh first}
+      HS_WG_PORT: ${HS_WG_PORT:-51820}
+      HS_WG_USERSPACE: ${HS_WG_USERSPACE:-auto}
+    ports:
+      - "${HS_WG_PORT:-51820}:51820/udp"
+    volumes:
+      - wireguard:/etc/wireguard
+    # Runs as root with exactly one capability: NET_ADMIN, to manage the
+    # interface and the firewall of its own network namespace.
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_ADMIN
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /run
+      - /tmp
+    # Used only by the userspace fallback, when the host kernel has no WireGuard.
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    # IPv6 is not switched off here with a sysctl, because that setting does
+    # not exist on hosts without IPv6 and the container would fail to start.
+    # The firewall drops all IPv6 instead.
+    sysctls:
+      net.ipv4.ip_forward: 1
+    healthcheck:
+      test: ["CMD", "hs-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+      start_interval: 2s
+
+volumes:
+  wireguard:
