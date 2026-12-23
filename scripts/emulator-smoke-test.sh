@@ -23,7 +23,6 @@ adb="$sdk/platform-tools/adb"
 
 yes | "$sdkmanager" --licenses >/dev/null || true
 "$sdkmanager" "platform-tools" "emulator" "$image" >/dev/null
-echo no | "$avdmanager" create avd --force --name "$avd" --package "$image" >/dev/null
 
 work="$(mktemp -d)"
 emulator_pid=""
@@ -34,6 +33,12 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+
+# avdmanager and the emulator do not agree on a default AVD folder on every
+# machine (one may use ~/.config/.android, the other ~/.android), so name it.
+export ANDROID_AVD_HOME="$work/avd"
+mkdir -p "$ANDROID_AVD_HOME"
+echo no | "$avdmanager" create avd --force --name "$avd" --package "$image" >/dev/null
 
 "$sdk/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot \
   -gpu swiftshader_indirect -accel on >"$work/emulator.log" 2>&1 &
