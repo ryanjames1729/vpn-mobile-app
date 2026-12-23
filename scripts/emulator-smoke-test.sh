@@ -28,7 +28,9 @@ echo no | "$avdmanager" create avd --force --name "$avd" --package "$image" >/de
 work="$(mktemp -d)"
 emulator_pid=""
 cleanup() {
-  [[ -n "$emulator_pid" ]] && kill "$emulator_pid" 2>/dev/null || true
+  if [[ -n "$emulator_pid" ]]; then
+    kill "$emulator_pid" 2>/dev/null || true
+  fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -38,26 +40,31 @@ trap cleanup EXIT
 emulator_pid=$!
 
 echo "waiting for the emulator to boot"
-"$adb" wait-for-device
 booted=""
 for _ in $(seq 1 120); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
     echo "the emulator exited early:" >&2
-    tail -n 40 "$work/emulator.log" >&2
+    tail -n 60 "$work/emulator.log" >&2
     exit 1
   fi
-  if [[ "$("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+  # A bounded call instead of "adb wait-for-device", which waits forever if
+  # the emulator never comes up.
+  if [[ "$(timeout 15 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
     booted=1
     break
   fi
   sleep 5
 done
-[[ -n "$booted" ]] || { echo "the emulator did not boot in 10 minutes" >&2; exit 1; }
+if [[ -z "$booted" ]]; then
+  echo "the emulator did not boot in time:" >&2
+  tail -n 60 "$work/emulator.log" >&2
+  exit 1
+fi
 echo "emulator booted: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'), SDK $("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
 
-"$adb" install "$apk"
+timeout 180 "$adb" install "$apk"
 "$adb" logcat -c
-"$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
+timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
 sleep 5
 
 fail() {
