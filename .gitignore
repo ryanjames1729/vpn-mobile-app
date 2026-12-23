@@ -1,0 +1,52 @@
+# Secrets. None of these may ever be committed; CI also scans for them.
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+keystore.properties
+signing.properties
+# WireGuard configs and keys
+*.conf
+!server/**/*.conf.tmpl
+peers/
+wg-data/
+
+# Server runtime data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+server/data/
+
+# Android and Gradle
+.gradle/
+build/
+local.properties
+captures/
+.externalNativeBuild/
+.cxx/
+*.apk
+*.aab
+*.ap_
+*.dex
+android/app/release/
+android/app/debug/
+
+# Go
+server/api/bin/
+*.test
+*.out
+
+# Editors and operating systems
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*~

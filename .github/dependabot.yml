@@ -1,0 +1,18 @@
+# Dependabot keeps pinned versions moving. Each ecosystem is added in the
+# milestone that creates its directory, so Dependabot never reports a missing
+# manifest:
+#   M3  gradle          /android
+#   M4  docker          /server/wireguard
+#   M4  docker-compose  /server
+#   M7  gomod, docker   /server/api
+#
+# Not covered by Dependabot, update by hand: the gitleaks version and checksum
+# in scripts/install-gitleaks.sh.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci

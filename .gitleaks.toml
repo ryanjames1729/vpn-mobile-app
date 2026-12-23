@@ -1,0 +1,12 @@
+title = "homeshield secret scan"
+
+# Use every built-in gitleaks rule.
+[extend]
+useDefault = true
+
+# There is deliberately no allowlist.
+#
+# If a rule fires on something that is not a secret, prefer changing the file
+# so it no longer looks like one (for example, generate test keys at runtime
+# instead of committing them). Add an allowlist entry only as a last resort,
+# scoped to one path, with a comment explaining why it is safe.
