@@ -54,16 +54,18 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** opus, high effort, main thread.
 
 ### M2. Repository scaffold and CI baseline
-- [ ] Done
+- [x] Done 2026-12-23. CI green on commit `f14edb5`.
 
 **Goal:** hygiene in place before the first line of product code.
 
-**Files:** `.gitignore`, `.env.example`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.gitleaks.toml`, `scripts/check-pins.sh`.
+**Files:** `.gitignore`, `server/.env.example`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.gitleaks.toml`, `scripts/check-pins.sh`, `scripts/test-check-pins.sh`, `scripts/install-gitleaks.sh`, `scripts/test-secret-scan.sh`.
 
-- CI jobs: secret scan (gitleaks), shell lint, a check that every image and GitHub Action is pinned by digest or commit SHA.
-- Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions.
+- CI jobs: secret scan (gitleaks, pinned and checksum-verified, over the full history), shell lint, a check that every image and GitHub Action is pinned by digest or commit SHA.
+- Dependabot for GitHub Actions now. Gradle, Docker, Compose and Go module entries are added in the milestone that creates each directory, so Dependabot never reports a missing manifest.
 
-**Verify:** CI is green on the branch. A throwaway branch with a planted fake key fails the secret scan (acceptance check 14).
+**Verify:** CI is green on the branch. Instead of a throwaway branch, every CI run first plants a freshly generated private key and access token in a temporary repository and fails unless the scanner catches them, including one left only in history. Ryan can still run acceptance check 14 by hand on a branch of his own.
+
+**Left for Ryan:** turn on Dependabot alerts in the repository's security settings (the session's GitHub access cannot change that setting).
 
 **Routing:** sonnet, low effort, main thread.
 
