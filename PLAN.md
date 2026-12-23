@@ -1,0 +1,250 @@
+# PLAN: homeshield v1
+
+Status: Phase 2 draft, awaiting approval. Built one milestone at a time, with a stop after each.
+
+Inputs: [SCOPE.md](SCOPE.md), [docs/VERIFICATION.md](docs/VERIFICATION.md), [LATER.md](LATER.md).
+
+## Decisions
+
+### Need your answer
+
+1. **Play Integrity: move to LATER (recommended) or keep in v1.** It needs a Google Cloud project and a call to Google's servers for every verdict, and returns only a basic verdict for an app that is not on Play. That cuts against the point of the project. If you agree, I amend must-have 2 in SCOPE.md to drop it and add it to LATER.md behind hardware attestation.
+2. **Android builds in this session: allow `dl.google.com` (recommended) or build only in CI.** The Android SDK is not installed here and its download host is blocked. With it allowed I can compile and run unit tests before pushing. Without it, every Android change is verified by pushing and waiting for GitHub Actions, which is slower and uses your Actions minutes.
+
+### Made, object if you disagree
+
+3. **API in Go.** Standard library plus `modernc.org/sqlite`. One static binary, small image, few dependencies to pin.
+4. **Self-built WireGuard image** (Alpine, `wireguard-tools`, `iptables`, QR tool, userspace fallback), about 100 lines of shell that we own. The firewall in this container is the security boundary for the whole server, so I want it explicit and reviewed, not inherited. It also covers the case where the Mac's Docker VM has no WireGuard kernel module. Fallback if it proves fiddly: `linuxserver/wireguard`.
+5. **Services share the WireGuard container's network namespace** and listen on the tunnel address `10.8.0.1`. Only UDP 51820 is published. Addresses: AdGuard DNS `:53`, AdGuard admin `:3000`, API `:8443` (TLS), ntfy `:2586` (TLS).
+6. **Full tunnel on the Oracle VM**, same as the final design. Android's "block connections without VPN" only makes sense with all traffic routed, and I want the kill switch exercised from day one. Cost: your traffic exits from a datacenter address for a few weeks and some sites will add CAPTCHAs.
+7. **TLS inside the tunnel uses a self-signed certificate** generated on the server. The app learns the certificate's public-key hash at enrollment and pins it. No domain, no public CA.
+8. **Enrollment by deep link.** The server prints a QR code holding a `homeshield://enroll` link (server address, certificate pin, one-time token). You scan it with the system camera, which opens the app. The app needs no camera permission.
+9. **Alerts reach you through the ntfy Android app** plus one more subscriber (a laptop on the tunnel), and the homeshield app raises local notifications for things it sees itself (VPN down, new app), which work even when the server is unreachable.
+10. **No in-app updater.** Updates are `adb install -r` of the APK from the GitHub Release.
+11. **`adb install`, no developer registration for now.** One stable signing key from the first release keeps registration possible later.
+12. **SDK levels:** minSdk 34, compileSdk and targetSdk 37.
+13. **Defaults:** check-in hourly, missed-check-in alert after 12 hours, retention 90 days. All configurable in `.env`.
+
+## What I can and cannot verify myself
+
+| Verified by | What |
+|---|---|
+| Me, in this session | Go unit tests, shell lint, Kotlin unit tests and lint (only if decision 2 is yes) |
+| GitHub Actions | Everything above, secret scan, the server stack end to end with a test client inside a real WireGuard tunnel, signed APK build |
+| You, on real hardware | Anything on the Pixel, the Oracle VM, your router and the MacBook. I cannot reach these. Milestones that need you say so under "Needs you" |
+
+## Milestones
+
+Order is chosen so the things only you can test (the phone, the cloud VM) start early, because those have the longest turnaround.
+
+### M1. Threat model and architecture
+- [ ] Done
+
+**Goal:** the design documents SCOPE.md requires before any code.
+
+**Files:** `docs/THREAT-MODEL.md`, `docs/ARCHITECTURE.md`, `README.md`.
+
+- THREAT-MODEL: assets, the four adversaries (opportunistic thief, hostile network, malicious app, lost device), what v1 does and does not defend, the trust placed in the interim cloud host, and the self-grading limit.
+- ARCHITECTURE: network layout and firewall rules, enrollment, request signing (canonical string, timestamp window, nonce replay cache), data model, alert rules, retention, the Android permission table with a justification per permission, and the signed remote-command format designed on paper for LATER.
+
+**Verify:** you read both. Each adversary maps to at least one mitigation or an explicit "not defended". Every v1 must-have traces to a section.
+
+**Routing:** opus, high effort, main thread.
+
+### M2. Repository scaffold and CI baseline
+- [ ] Done
+
+**Goal:** hygiene in place before the first line of product code.
+
+**Files:** `.gitignore`, `.env.example`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.gitleaks.toml`, `scripts/check-pins.sh`.
+
+- CI jobs: secret scan (gitleaks), shell lint, a check that every image and GitHub Action is pinned by digest or commit SHA.
+- Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions.
+
+**Verify:** CI is green on the branch. A throwaway branch with a planted fake key fails the secret scan (acceptance check 14).
+
+**Routing:** sonnet, low effort, main thread.
+
+### M3. Android skeleton, signed release pipeline, device probe
+- [ ] Done
+
+**Goal:** a signed APK on your phone as early as possible, carrying a Diagnostics screen that answers the eleven untested questions in VERIFICATION.md from the real device.
+
+**Files:** `android/` (Gradle project, version catalog with pinned versions, one Compose activity, `diagnostics/` package, unit tests), `.github/workflows/release.yml`, additions to `ci.yml`, `docs/SETUP.md` (signing key and install sections).
+
+- Diagnostics runs each probe, shows pass, fail or "blocked" with the raw result, and has a Share button that exports the results as JSON.
+- Release workflow: on a `v*` tag, build the release APK, sign it with the keystore from GitHub secrets, verify the signature, attach it to a GitHub Release with its SHA-256.
+- Manifest holds only the permissions the probes need; each one is already in the ARCHITECTURE.md table.
+
+**Verify:** CI builds and unit tests pass. Tag `v0.0.1` produces a Release with a signed APK (acceptance checks 6 and 13).
+
+**Needs you:**
+1. Create the signing keystore with `keytool` on your own computer and add four GitHub secrets (SETUP.md gives exact commands). I never see the key.
+2. `adb install` the APK with Advanced Protection **on**, and tell me whether it installed. This is the single most important unknown in the plan.
+3. Open Diagnostics, tap Share, and send me the JSON.
+
+**If `adb install` is blocked by Advanced Protection**, we stop and choose between: install with Advanced Protection off and switch it back on afterwards (updates then need the same dance); or a private Play internal-testing track, which needs a $25 developer account. I will not work around the block.
+
+**Routing:** sonnet, medium effort, main thread. Opus if the probe results contradict the docs.
+
+### M4. WireGuard container, firewall and peer script
+- [ ] Done
+
+**Goal:** the tunnel, and the firewall that keeps everything else private.
+
+**Files:** `server/compose.yaml`, `server/wireguard/Dockerfile`, `server/wireguard/entrypoint.sh`, `server/wireguard/firewall.sh`, `server/scripts/add-peer.sh`, `server/test/integration.sh`, `server/test/compose.test.yaml`, CI job.
+
+- Keys are generated on first start into a volume, never into the repo.
+- Firewall: on the public interface accept only UDP 51820 and replies; accept everything on the tunnel interface; NAT tunnel clients out.
+- `add-peer.sh <name>` creates a peer and prints its config as a QR code. Supports more than one peer (phone, laptop).
+
+**Verify:** CI integration test brings the stack up on a runner, starts a client container with a generated peer config, and asserts: handshake completes, client reaches `10.8.0.1`, client reaches the internet through the tunnel, and a scan from outside the tunnel finds only UDP 51820.
+
+**Routing:** sonnet, medium effort, main thread. Opus for a second read of `firewall.sh`.
+
+### M5. AdGuard Home inside the tunnel
+- [ ] Done
+
+**Goal:** filtered DNS for tunnel clients, with no setup wizard and no public listener.
+
+**Files:** `server/compose.yaml`, `server/adguard/seed.sh`, `server/adguard/AdGuardHome.yaml.tmpl`, `server/test/integration.sh`.
+
+- Config template is generated from the pinned image version, then seeded on first start with the admin password hash from `.env`.
+- Encrypted upstream resolvers, a default blocklist, query log retention matching the project retention setting.
+
+**Verify:** integration test: a tunnel client resolves a normal name through `10.8.0.1`, gets a blocked answer for a known ad domain, and port 53 is closed from outside the tunnel. Admin page loads only from inside.
+
+**Routing:** sonnet, medium effort, main thread.
+
+### M6. First deployment on Oracle Cloud
+- [ ] Done
+
+**Goal:** your phone on your own VPN with your own DNS. This is the first milestone with everyday value.
+
+**Files:** `docs/SETUP.md` (Oracle section: account, VM, network rule, host firewall, Docker, clone, `.env`, start, add peer; phone section: WireGuard app, always-on VPN, kill switch, Private DNS setting), `server/scripts/doctor.sh` (prints container health and what is listening where).
+
+**Verify (you):** acceptance checks 1 to 4. `doctor.sh` output is clean. Record in SETUP.md what the Oracle console shows for outbound data allowance and idle policy.
+
+**Needs you:** Oracle signup (credit card), about an hour following SETUP.md, and a second device or mobile data to scan from outside. I stay on hand for errors.
+
+**Routing:** sonnet, low effort for the docs; opus, high effort if something fails on the VM for an unclear reason.
+
+### M7. API core: enrollment, signed check-ins, storage
+- [ ] Done
+
+**Goal:** the server accepts authenticated posture reports and stores them.
+
+**Files:** `server/api/` (Go module: `cmd/homeshield-api`, `cmd/hsctl`, `internal/auth`, `internal/store`, `internal/httpapi`, `internal/retention`), `server/api/Dockerfile`, `server/scripts/gen-cert.sh`, `server/scripts/enroll.sh`, `testdata/signing-vectors.json`, `server/compose.yaml`.
+
+- Endpoints: enroll (one-time token plus device public key), check-in (signed), health.
+- Every request after enrollment is signed with the device key over method, path, timestamp, nonce and body hash. The server rejects stale timestamps and reused nonces.
+- `hsctl` is a small command-line test client that enrolls and checks in with a software key. It lets the server be tested end to end before the app can do it, and is what CI uses.
+- `signing-vectors.json` holds fixed test cases that both the Go server and, later, the Kotlin client must reproduce, so the two implementations cannot drift apart.
+- Retention purge job on a timer.
+
+**Verify:** Go tests cover valid signature, wrong key, stale timestamp, replayed nonce, reused enrollment token, and retention purge with a fake clock. Integration test enrolls and checks in through the tunnel with `hsctl`, and confirms the API is unreachable from outside it.
+
+**Routing:** sonnet, medium effort, main thread. Then a fresh-context opus subagent reviews `internal/auth` only.
+
+### M8. ntfy and alert rules
+- [ ] Done
+
+**Goal:** the server tells you when something is wrong.
+
+**Files:** `server/compose.yaml`, `server/ntfy/server.yml`, `server/api/internal/alerts/`, `server/api/internal/watchdog/`, `server/test/integration.sh`, `docs/SETUP.md` (ntfy app and second subscriber).
+
+- ntfy: deny by default, one publish token for the API, one read token for you.
+- Rules: posture score drops or a critical item flips; a new app with high-risk access appears; no check-in for the configured period. Each alert fires once per event, not once per check-in.
+
+**Verify:** Go tests with a fake clock for each rule and for de-duplication. Integration test: `hsctl` sends a healthy check-in then a degraded one and the test reads the alert from the ntfy topic; a silent device triggers the missed-check-in alert. You redeploy on Oracle and subscribe the phone and a laptop.
+
+**Routing:** sonnet, medium effort, main thread.
+
+### M9. Posture screen
+- [ ] Done
+
+**Goal:** must-have 2, built only on APIs that M3's probe proved work on your phone.
+
+**Files:** `android/app/src/main/.../posture/` (one small class per check behind a common interface, scoring, deep links), `.../ui/PostureScreen.kt`, unit tests.
+
+- Three result states per item: pass, fail, and "cannot verify, check manually" with the Settings path. An item the app cannot read is never shown as a pass.
+- Private DNS is judged for this setup: a provider hostname is a warning, because it bypasses AdGuard.
+
+**Verify:** unit tests for scoring and each check against fakes. On the Pixel: acceptance check 7 for USB debugging, Private DNS and VPN.
+
+**Needs you:** install the new release and run check 7.
+
+**Routing:** sonnet, medium effort, main thread.
+
+### M10. App audit
+- [ ] Done
+
+**Goal:** must-have 3.
+
+**Files:** `android/app/src/main/.../audit/` (inventory, high-risk access detectors, install source, snapshot diff), `.../ui/AuditScreen.kt`, `.../work/AuditWorker.kt`, unit tests.
+
+- Where M3 showed real grant state is readable, show "has access". Where it is not, show "requests access" and say so.
+- New-app detection: snapshot diff on a periodic job, plus a live receiver while the app is open. A new app raises a local notification immediately.
+
+**Verify:** unit tests for the diff and classification logic. On the Pixel: acceptance check 8, and the local half of check 9.
+
+**Needs you:** install, compare the list against Settings, sideload one harmless test app.
+
+**Routing:** sonnet, medium effort, main thread.
+
+### M11. Enrollment and check-in, end to end
+- [ ] Done
+
+**Goal:** must-have 4. The phone and server finally talk.
+
+**Files:** `android/app/src/main/.../enroll/`, `.../net/` (pinned TLS client, request signer), `.../work/CheckInWorker.kt`, `.../notify/`, unit tests, `docs/SETUP.md` (enrollment).
+
+- Device key generated in the Keystore, StrongBox when available, never exportable.
+- Request signer passes the same `signing-vectors.json` cases as the Go server.
+- Check-in payload: posture items, score, app audit summary. No location, no identifiers beyond the enrolled device ID.
+- Local notification when the tunnel is down or lockdown is off, since the server cannot be reached to say so.
+
+**Verify:** unit tests including the shared vectors. On the Pixel with the Oracle server: acceptance checks 9 (server half), 10, 11 and 12.
+
+**Needs you:** enroll the phone, toggle USB debugging to trigger an alert, leave the phone in airplane mode past the threshold.
+
+**Routing:** sonnet, medium effort, main thread. Then a fresh-context opus subagent reviews the signer and TLS pinning only.
+
+### M12. Move to the MacBook
+- [ ] Done
+
+**Goal:** the same stack at home, and the cloud VM gone. Starts when the MacBook arrives; everything before it is usable without it.
+
+**Files:** `docs/SETUP.md` (Mac section, router and CGNAT check, migration checklist), `server/scripts/doctor.sh` (macOS checks), fixes to compose if the Mac's Docker VM needs them.
+
+- Spike first: WireGuard kernel module or userspace fallback in the Docker VM, inbound UDP through the VM, staying awake.
+- Decide with you: FileVault on (someone must log in after a power cut) or automatic login (starts unattended, disk unencrypted).
+- CGNAT check. If you are behind it, we stop and choose between keeping a cloud relay, IPv6, or Tailscale/Headscale.
+- Migration: new server keys, new certificate, re-enroll the phone, delete the Oracle VM and its disk.
+
+**Verify (you):** acceptance check 5, which is checks 1 to 4 again on the Mac, then checks 10 and 11 again after re-enrollment.
+
+**Routing:** opus, high effort, main thread. This is the milestone most likely to need debugging with an unclear cause.
+
+## Phase 4: Review
+
+One fresh-context opus reviewer gets SCOPE.md and the full diff, nothing else. It reports bugs, missed acceptance checks and scope creep. I fix what it finds and summarize against SCOPE.md, including acceptance checks 15 and 16 (documents predate code, permissions justified, everything pinned).
+
+## Session and model notes
+
+- This plan and M1 suit the current model. From M2 on, `/model opusplan` puts implementation on Sonnet and is the cheaper choice.
+- `/clear` after every milestone. Each one starts from PLAN.md, SCOPE.md and the docs, so no earlier conversation is needed.
+- If a milestone grows past roughly double its listed files, I stop and say so.
+
+## Risks carried from planning
+
+| Risk | Where it is resolved |
+|---|---|
+| `adb install` blocked under Advanced Protection | M3, first hands-on step |
+| Grant state of other apps not readable | M3 probe; M10 falls back to "requests access" |
+| Oracle signup fails or no ARM capacity | M6; fallback is a roughly $5 a month VPS, same steps |
+| Oracle reclaims an idle free VM | M6; accepted for a few weeks. Rebuilding takes about 15 minutes with the same compose file, plus re-adding peers |
+| AdGuard Home 1.0 config schema differs from older guides | M5 generates the template from the pinned image |
+| Docker VM on the Mac cannot run or expose WireGuard | M12 spike; userspace fallback is already in the image |
+| Home ISP uses carrier-grade NAT | M12 check |
+| GitHub Actions minutes on a private repo | Integration test runs only when `server/` changes; no emulator tests in v1 |
