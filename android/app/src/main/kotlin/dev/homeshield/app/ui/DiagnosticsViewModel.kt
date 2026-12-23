@@ -1,6 +1,7 @@
 package dev.homeshield.app.ui
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -10,6 +11,7 @@ import dev.homeshield.app.BuildConfig
 import dev.homeshield.app.diagnostics.DiagnosticsReport
 import dev.homeshield.app.diagnostics.DiagnosticsRunner
 import dev.homeshield.app.diagnostics.ProbeResult
+import dev.homeshield.app.diagnostics.finishedLogLine
 import kotlinx.coroutines.launch
 
 data class DiagnosticsState(
@@ -18,6 +20,8 @@ data class DiagnosticsState(
     val total: Int = DiagnosticsRunner.probes.size,
     val finishedAtEpochSeconds: Long? = null,
 )
+
+private const val LOG_TAG = "homeshield"
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
     var state by mutableStateOf(DiagnosticsState())
@@ -33,6 +37,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
                 state = state.copy(results = state.results + result)
             }
             state = state.copy(running = false, finishedAtEpochSeconds = System.currentTimeMillis() / 1000)
+            Log.i(LOG_TAG, finishedLogLine(state.results))
         }
     }
 

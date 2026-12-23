@@ -53,3 +53,16 @@ private val reportJson = Json {
     prettyPrint = true
     encodeDefaults = true
 }
+
+/**
+ * One line for the system log when a run finishes: probe ids and statuses
+ * only, so it is safe to log. The emulator smoke test in CI waits for it.
+ */
+fun finishedLogLine(results: List<ProbeResult>): String {
+    fun ids(status: ProbeStatus) = results.filter { it.status == status }.joinToString(",") { it.id }
+    return "diagnostics finished results=${results.size}" +
+        " works=[${ids(ProbeStatus.WORKS)}]" +
+        " blocked=[${ids(ProbeStatus.BLOCKED)}]" +
+        " error=[${ids(ProbeStatus.ERROR)}]" +
+        " info=[${ids(ProbeStatus.INFO)}]"
+}

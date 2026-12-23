@@ -75,4 +75,20 @@ class ProbeResultTest {
         assertEquals("12", first["facts"]!!.jsonObject["overlay.requesting"]!!.jsonPrimitive.content)
         assertTrue(first.keys.containsAll(listOf("id", "title", "status", "summary", "facts")))
     }
+
+    @Test
+    fun `finished log line carries ids and statuses and nothing else`() {
+        val line = finishedLogLine(
+            listOf(
+                ProbeResult("build", "Build", ProbeStatus.INFO, "s"),
+                ProbeResult("keystore", "Key", ProbeStatus.WORKS, "s", facts = mapOf("k" to "v")),
+                ProbeResult("app_ops", "Ops", ProbeStatus.BLOCKED, "s", onDeviceOnly = listOf("com.secret.app")),
+                ProbeResult("network", "Net", ProbeStatus.WORKS, "s"),
+            ),
+        )
+        assertEquals(
+            "diagnostics finished results=4 works=[keystore,network] blocked=[app_ops] error=[] info=[build]",
+            line,
+        )
+    }
 }
