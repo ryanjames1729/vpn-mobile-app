@@ -38,18 +38,41 @@ trap cleanup EXIT
 # machine (one may use ~/.config/.android, the other ~/.android), so name it.
 export ANDROID_AVD_HOME="$work/avd"
 mkdir -p "$ANDROID_AVD_HOME"
-echo no | "$avdmanager" create avd --force --name "$avd" --package "$image" >/dev/null
+echo no | "$avdmanager" create avd --force --name "$avd" --package "$image" --device pixel_6 >/dev/null
+
+# Print whether hardware virtualization is usable; without it the boot below
+# will time out, and this line says why.
+"$sdk/emulator/emulator" -accel-check || true
+
+# Called when the emulator fails to come up: the parts of its log that explain
+# a failure, without the long key and property dump in the middle.
+boot_diagnostics() {
+  {
+    echo "--- adb devices ---"
+    timeout 15 "$adb" devices || true
+    echo "--- boot properties ---"
+    for prop in sys.boot_completed dev.bootcomplete init.svc.bootanim ro.build.version.sdk; do
+      echo "$prop=$(timeout 15 "$adb" shell getprop "$prop" 2>&1 | tr -d '\r')"
+    done
+    echo "--- emulator log (start) ---"
+    grep -v -e 'pubkey' -e 'adb public key' -e 'queryConfigs' "$work/emulator.log" | head -n 25
+    echo "--- emulator log (end) ---"
+    grep -v -e 'pubkey' -e 'adb public key' -e 'queryConfigs' "$work/emulator.log" | tail -n 25
+    echo "--- device log (end) ---"
+    timeout 30 "$adb" logcat -d 2>/dev/null | tail -n 40 || true
+  } >&2
+}
 
 "$sdk/emulator/emulator" -avd "$avd" -no-window -no-audio -no-boot-anim -no-snapshot \
-  -gpu swiftshader_indirect -accel on >"$work/emulator.log" 2>&1 &
+  -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 >"$work/emulator.log" 2>&1 &
 emulator_pid=$!
 
 echo "waiting for the emulator to boot"
 booted=""
 for _ in $(seq 1 120); do
   if ! kill -0 "$emulator_pid" 2>/dev/null; then
-    echo "the emulator exited early:" >&2
-    tail -n 60 "$work/emulator.log" >&2
+    echo "the emulator exited early" >&2
+    boot_diagnostics
     exit 1
   fi
   # A bounded call instead of "adb wait-for-device", which waits forever if
@@ -61,8 +84,8 @@ for _ in $(seq 1 120); do
   sleep 5
 done
 if [[ -z "$booted" ]]; then
-  echo "the emulator did not boot in time:" >&2
-  tail -n 60 "$work/emulator.log" >&2
+  echo "the emulator did not boot in 10 minutes" >&2
+  boot_diagnostics
   exit 1
 fi
 echo "emulator booted: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'), SDK $("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
