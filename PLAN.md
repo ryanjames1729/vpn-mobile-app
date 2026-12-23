@@ -70,7 +70,14 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, low effort, main thread.
 
 ### M3. Android skeleton, signed release pipeline, device probe
-- [ ] Done
+- [x] Built and checked in CI (2026-12-23)
+- [ ] Hands-on steps on Ryan's side ("Needs you" below); the milestone is not closed until these are in
+
+**Checked so far (commit 5d60c7e):** CI builds the release APK and passes 29 unit tests and lint with no findings. The permission check passes: all 9 permissions in the APK are in the ARCHITECTURE.md table. A separate CI job installs a release build, signed with a throwaway key, on an Android 17 emulator, taps Run checks, and sees all 14 probes finish with no crash. The signing check was tried with a throwaway key: it passes on a match and fails on a mismatch or an unsigned APK.
+
+**Not checked yet:** the Release workflow with the real key (acceptance checks 6 and 13), `adb install` under Advanced Protection, and what the probes report on the Pixel. An emulator's answers are not the phone's.
+
+**Added beyond the planned files:** `scripts/version-code.sh`, `scripts/verify-gradle-wrapper.sh`, `scripts/verify-apk-signature.sh`, `scripts/emulator-smoke-test.sh` and `.github/workflows/android-smoke.yml`. Two secrets are needed, not four.
 
 **Goal:** a signed APK on your phone as early as possible, carrying a Diagnostics screen that answers the eleven untested questions in VERIFICATION.md from the real device.
 
@@ -83,7 +90,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Verify:** CI builds and unit tests pass. Tag `v0.0.1` produces a Release with a signed APK (acceptance checks 6 and 13).
 
 **Needs you:**
-1. Create the signing keystore with `keytool` on your own computer and add four GitHub secrets (SETUP.md gives exact commands). I never see the key.
+1. Create the signing keystore with `keytool` on your own computer and add two GitHub secrets (SETUP.md gives exact commands). I never see the key.
 2. `adb install` the APK with Advanced Protection **on**, and tell me whether it installed. This is the single most important unknown in the plan.
 3. Open Diagnostics, tap Share, and send me the JSON.
 
