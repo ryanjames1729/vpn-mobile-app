@@ -17,9 +17,13 @@ services:
       lan:
         ipv4_address: 10.99.0.2
 
-  # Stands in for AdGuard, the API and ntfy: listeners inside the wireguard
-  # container's network, on the ports those services will use, plus one port
-  # (9999) and ntfy's internal port (2587) that no rule allows.
+  # AdGuard Home is the real one, from compose.yaml. integration.sh points
+  # its upstream resolver and its blocklist at fakes served by the "internet"
+  # container, so the test needs no internet and knows the answers in advance.
+
+  # Stands in for the API and ntfy, which do not exist yet: listeners inside
+  # the wireguard container's network, on the ports those services will use,
+  # plus one port (9999) and ntfy's internal port (2587) that no rule allows.
   services:
     build: ./test
     image: homeshield/test-tools:local
@@ -33,12 +37,10 @@ services:
       - sh
       - -c
       - |
-        for port in 53 3000 8443 2586 2587 9999; do
+        for port in 8443 2586 2587 9999; do
           ncat -lk -p "$$port" --sh-exec "echo tcp-$$port" &
         done
-        for port in 53 9999; do
-          ncat -luk -p "$$port" --sh-exec "echo udp-$$port" &
-        done
+        ncat -luk -p 9999 --sh-exec "echo udp-9999" &
         wait
 
   internet:
@@ -50,8 +52,20 @@ services:
     networks:
       default:
         ipv4_address: 198.18.0.10
-    # Replies with the address the connection came from, to show source NAT.
-    command: ["ncat", "-lk", "-p", "8080", "--sh-exec", "echo from-$$NCAT_REMOTE_ADDR"]
+    # Three fakes in one container:
+    #   8080  replies with the address the connection came from (shows source NAT)
+    #   53    the upstream resolver AdGuard Home forwards to, with fixed answers
+    #   8081  a one-line blocklist for AdGuard Home to download
+    command:
+      - sh
+      - -c
+      - |
+        dnsmasq --keep-in-foreground --user=root --no-resolv --no-hosts --port=53 \
+          --address=/normal.example.test/203.0.113.80 \
+          --address=/ads.example.test/203.0.113.81 \
+          --host-record=six.example.test,203.0.113.82,2001:db8::82 &
+        ncat -lk -p 8081 --sh-exec 'printf "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\n! Title: homeshield test list\n||ads.example.test^\n"' &
+        exec ncat -lk -p 8080 --sh-exec 'echo from-$$NCAT_REMOTE_ADDR'
 
   lan:
     image: homeshield/test-tools:local
