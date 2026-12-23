@@ -111,3 +111,20 @@ jobs:
         env:
           HS_TEST_MODE: ${{ matrix.mode }}
         run: server/test/integration.sh "$HS_TEST_MODE"
+
+  server-defaults:
+    name: Server starts with default settings and real DNS
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load the kernel's WireGuard
+        run: sudo modprobe wireguard
+
+      # Unlike the job above, this one uses the internet: AdGuard Home asks
+      # the real upstream resolver and downloads the real blocklist.
+      - name: init.sh, docker compose up, then real lookups
+        run: server/test/defaults.sh
