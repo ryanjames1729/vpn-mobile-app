@@ -126,7 +126,18 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread. Opus for a second read of `firewall.sh`.
 
 ### M5. AdGuard Home inside the tunnel
-- [ ] Done
+- [x] Done (2026-12-23), checked in CI
+
+**Checked:**
+- `integration.sh` (72 checks, kernel and userspace WireGuard): a tunnel client resolves a name through `10.8.0.1` over UDP and TCP; a domain on the blocklist gets a blocked answer while the upstream itself would answer it; no IPv6 addresses are handed out; the admin page loads from the tunnel, refuses requests without a login, accepts the seeded password and rejects a wrong one; the setup wizard is not running; the password is stored only as a hash; from outside, no DNS answer and no admin page, on either address. AdGuard runs as an unprivileged user with no capabilities.
+- The item carried over from M4: after the `wireguard` container restarts by itself, DNS through the tunnel works again without anyone touching it. With the guard removed, this check fails, as it should. A restart of the Docker daemon (a reboot, in effect) was tried by hand in the build session: both containers came back and reconnected.
+- `defaults.sh` (10 checks): a fresh copy started with `init.sh` and plain `docker compose up`, no test overlay. The default encrypted upstream (Quad9 over HTTPS) answers, and the real blocklist downloads and blocks an ad domain.
+
+**Not checked:** DNS from a real phone (M6). The fallback resolver was not exercised (that needs the upstream to be down).
+
+**Changed from the plan:** the admin password is kept in `.env` and hashed when the config is first written, instead of `.env` holding the hash. Files beyond the list: `server/adguard/Dockerfile` (the seed image), `server/common/netns-guard.sh`, `server/test/defaults.sh` and its CI job. `init.sh` now generates the password and can be run again safely.
+
+**Decision for you:** the upstream resolver. Default is Quad9 (non-profit, Swiss, blocks known-malicious domains), with Cloudflare used only if Quad9 does not answer. Whoever runs the upstream sees every query, coming from the server's address. Say if you prefer another.
 
 **Goal:** filtered DNS for tunnel clients, with no setup wizard and no public listener.
 
@@ -146,6 +157,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Goal:** your phone on your own VPN with your own DNS. This is the first milestone with everyday value.
 
 **Files:** `docs/SETUP.md` (Oracle section: account, VM, network rule, host firewall, Docker, clone, `.env`, start, add peer; phone section: WireGuard app, always-on VPN, kill switch, Private DNS setting), `server/scripts/doctor.sh` (prints container health and what is listening where).
+
+- Carried over from M5: with Private DNS on "Automatic", Android probes the resolver for encrypted DNS on port 853, which the firewall silently drops. Check on the phone that lookups are not slow to start after connecting; if they are, answer that port with a refusal instead of silence.
 
 **Verify (you):** acceptance checks 1 to 4. `doctor.sh` output is clean. Record in SETUP.md what the Oracle console shows for outbound data allowance and idle policy.
 
