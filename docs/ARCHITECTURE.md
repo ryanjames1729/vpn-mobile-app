@@ -1,0 +1,463 @@
+# Architecture: homeshield v1
+
+Written 2026-12-23, before any code. This is the design the milestones in [PLAN.md](../PLAN.md) implement. Where a milestone finds the design wrong, this file is changed first and the code second.
+
+Read [THREAT-MODEL.md](THREAT-MODEL.md) first; this document refers to its threats (T1 to T7) and assets (A1 to A9).
+
+## 1. Overview
+
+```mermaid
+flowchart LR
+  subgraph Phone["Pixel, Android 17"]
+    HS["homeshield app"]
+    WGA["WireGuard app<br/>always-on, kill switch"]
+    NTA["ntfy app"]
+  end
+  subgraph Host["Server host: Oracle VM now, MacBook later"]
+    subgraph NS["One network namespace, owned by the wireguard container"]
+      WG["wireguard<br/>firewall + NAT"]
+      AG["adguard<br/>10.8.0.1:53, :3000"]
+      API["api<br/>10.8.0.1:8443 TLS"]
+      NT["ntfy<br/>10.8.0.1:2586 TLS"]
+    end
+  end
+  Internet(("Internet"))
+  WGA -- "UDP 51820, the only public port" --> WG
+  HS -. "signed check-ins, inside the tunnel" .-> API
+  API -- "publish alert" --> NT
+  NT -. "push, inside the tunnel" .-> NTA
+  WG -- "NAT" --> Internet
+  AG -- "encrypted upstream DNS" --> Internet
+```
+
+Two programs are written for this project: the Go API service and the Kotlin Android app. Everything else is an existing component, configured.
+
+## 2. Server
+
+### 2.1 Containers
+
+| Service | Image | Role | Listens on |
+|---|---|---|---|
+| `wireguard` | Built here from Alpine: `wireguard-tools`, `iptables`, a QR encoder, and a userspace WireGuard fallback | Tunnel endpoint, firewall, NAT. Owns the network namespace the other three join | UDP 51820 on the public interface |
+| `adguard` | `adguard/adguardhome`, pinned by digest | DNS for tunnel clients, blocklists, query log | `10.8.0.1:53` (DNS), `10.8.0.1:3000` (admin) |
+| `api` | Built here from Go source, distroless base | Enrollment, check-ins, alert rules, retention | `10.8.0.1:8443` (TLS 1.3) |
+| `ntfy` | `binwiederhier/ntfy`, pinned by digest | Push alerts | `10.8.0.1:2586` (TLS), `127.0.0.1:2587` (plain, for the API only) |
+
+`adguard`, `api` and `ntfy` run with `network_mode: service:wireguard`. They have no network of their own and no published ports. They start only after `wireguard` reports healthy (tunnel interface up, firewall loaded) and restart when it restarts.
+
+### 2.2 Addressing
+
+| Thing | Address |
+|---|---|
+| Tunnel subnet | `10.8.0.0/24` |
+| Server | `10.8.0.1` |
+| Phone | `10.8.0.2` |
+| Further peers (laptop) | `10.8.0.3` onward |
+
+The tunnel is IPv4-only in v1. Peer configs still route `::/0` into the tunnel, where it is dropped, so IPv6 cannot leak around the VPN. AdGuard is set not to return AAAA records.
+
+### 2.3 Firewall
+
+Loaded by the `wireguard` container before the tunnel comes up. The container refuses to report healthy if any rule fails to load. Default policy on every chain below is drop.
+
+**Inbound to the server:**
+
+| From | Allowed |
+|---|---|
+| Loopback | Everything |
+| Any interface | Replies to connections the server opened |
+| Public interface | UDP 51820 only |
+| Tunnel interface, source in `10.8.0.0/24` | To `10.8.0.1`: DNS (53 TCP and UDP), 3000, 8443, 2586 TCP, and ping |
+
+**Forwarded (tunnel clients going somewhere else):**
+
+| Traffic | Verdict |
+|---|---|
+| Replies to established flows | Allow |
+| Tunnel to another tunnel peer | Drop. Peers do not talk to each other |
+| Tunnel to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10` | Drop. No path to the home LAN, the Docker networks, or a cloud metadata service (T3) |
+| Tunnel to anything else | Allow, source-NATed to the public interface |
+
+**IPv6:** all inbound and forwarded traffic dropped.
+
+**Outbound from the server:** allowed. AdGuard needs its upstream resolvers and blocklist downloads; nothing else needs the internet. Tightening this to an allowlist is a hardening item for the Phase 4 review.
+
+The CI integration test asserts these rules from both sides: a client inside the tunnel, and a scanner outside it.
+
+### 2.4 WireGuard peers
+
+`add-peer.sh <name>` generates a key pair and a preshared key, appends the peer's public key and preshared key to the server config, reloads the interface, and prints the client config as a QR code and as text. **The peer's private key is not stored on the server.** If the QR code is lost, remove the peer and add it again.
+
+`remove-peer.sh <name>` deletes the peer and reloads. This is the first step of the lost-phone runbook.
+
+Client config:
+
+```
+[Interface]
+PrivateKey = <generated, shown once>
+Address = 10.8.0.2/32
+DNS = 10.8.0.1
+
+[Peer]
+PublicKey = <server public key>
+PresharedKey = <per-peer>
+Endpoint = <server public address>:51820
+AllowedIPs = 0.0.0.0/0, ::/0
+PersistentKeepalive = 25
+```
+
+On the phone: import into the official WireGuard app, then in Android settings turn on Always-on VPN and "Block connections without VPN" for it, and set Private DNS to Automatic or Off (a provider hostname would bypass AdGuard).
+
+### 2.5 TLS
+
+`gen-cert.sh` creates one self-signed EC P-256 certificate with the subject alternative name `IP:10.8.0.1`, valid for ten years, used by both the API and ntfy. The private key stays in a server volume.
+
+The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted. The ntfy app is given the certificate file once, through its own certificate settings.
+
+Changing the certificate means re-enrolling. That is deliberate: the only planned change is the migration to the MacBook, which re-enrolls anyway.
+
+Why TLS at all inside an encrypted tunnel: any app on the phone can reach the tunnel address (T3), and the design should not silently depend on the tunnel forever. The cost is one script.
+
+### 2.6 API
+
+Go, standard library HTTP server, `modernc.org/sqlite` for storage. No web framework, no ORM. TLS 1.3 only.
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /healthz` | None | Returns `ok`. No data |
+| `POST /v1/enroll` | One-time token, plus a signature by the key being enrolled | Register a device |
+| `POST /v1/checkin` | Device signature | Submit a posture report |
+
+There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment token, list devices, revoke a device, list alerts, purge now. The scripts in `server/scripts/` wrap these. Anyone who can run that command already has the server.
+
+Request bodies are capped at 256 KB. Requests are rate-limited per source address. Logs record device ID, endpoint, status and failure reason, never bodies.
+
+### 2.7 ntfy
+
+- `auth-default-access: deny-all`.
+- User `api`: write-only on topic `hs-alerts`, authenticated by token.
+- User `owner`: read-only on `hs-alerts`. Used by the ntfy app on the phone and by the second subscriber.
+- No upstream server configured, so nothing is ever forwarded to ntfy.sh. Attachments and web push disabled. Message cache 12 hours.
+
+### 2.8 AdGuard Home
+
+- First start is seeded from a config template generated against the pinned image version, with the admin password hash from `.env`. The setup wizard never runs.
+- Upstreams are encrypted (DNS-over-HTTPS or DNS-over-TLS), so the server's own ISP does not see queries in the clear.
+- Query log retention matches the project retention setting.
+- The admin page is plain HTTP on the tunnel address. The tunnel provides confidentiality; the password and AdGuard's login rate limit provide access control against other apps on the phone.
+
+### 2.9 Configuration and secrets
+
+`server/scripts/init.sh` creates `.env` from `.env.example`, generating the random values (ntfy tokens, AdGuard password and its hash). `.env` is gitignored and mode 600. Keys and databases live in named Docker volumes.
+
+| Setting | Default |
+|---|---|
+| `HS_PUBLIC_ENDPOINT` | none; the server's public address or hostname |
+| `HS_WG_PORT` | `51820` |
+| `HS_CHECKIN_INTERVAL_SECONDS` | `3600` |
+| `HS_MISSED_CHECKIN_SECONDS` | `43200` (12 hours) |
+| `HS_RETENTION_DAYS` | `90` |
+
+## 3. Enrollment
+
+Enrollment binds one phone to one server and happens once per server.
+
+1. **Server.** `enroll.sh <device-name>` creates a random 32-byte token, stores only its hash with a 15-minute expiry, and prints a QR code containing:
+   `homeshield://enroll?u=https://10.8.0.1:8443&p=<pin>&t=<token>&n=<device-name>`
+2. **Phone, arm.** Ryan opens homeshield and taps "Enroll". The app accepts an enrollment link for the next 5 minutes only. Outside that window, and whenever the app is already enrolled, enrollment links are ignored (T3).
+3. **Phone, scan.** Ryan scans the QR code with the system camera, which opens the link in homeshield. The app needs no camera permission. A manual paste field does the same job.
+4. **Phone, confirm.** The app shows the server address and the pin as a short fingerprint. `enroll.sh` prints the same fingerprint. Ryan compares and confirms.
+5. **Phone, key.** The app generates an EC P-256 key pair in the Android Keystore: StrongBox if available, signing only, non-exportable, usable without user presence (the background worker must sign), with the attestation challenge set to the SHA-256 of the token.
+6. **Phone to server.** `POST /v1/enroll` over TLS pinned to `p`, signed with the new key (section 4), carrying the token, device name, public key and the attestation certificate chain.
+7. **Server.** Checks that the token is known, unexpired and unused (constant-time comparison of hashes), verifies the request signature against the submitted public key, stores the device with a random ID and the attestation chain, marks the token used, and raises a "device enrolled" alert. Returns the device ID, server time and check-in interval.
+8. **Phone.** Stores server address, pin and device ID. Schedules check-ins.
+
+The attestation chain is stored and not verified in v1. See "The self-grading limit" in the threat model.
+
+Re-enrollment: "Reset enrollment" in the app deletes the key and stored server details. On the server, the old device is revoked.
+
+## 4. Request signing
+
+Every request after the TLS handshake proves it came from the enrolled key, cannot be replayed, and cannot be altered.
+
+**Headers:**
+
+| Header | Value |
+|---|---|
+| `X-HS-Device` | Device ID. Omitted on enroll |
+| `X-HS-Timestamp` | Unix time in seconds |
+| `X-HS-Nonce` | 16 random bytes, base64url |
+| `X-HS-Signature` | ECDSA P-256 with SHA-256 over the canonical string, DER, base64url |
+
+**Canonical string**, UTF-8, fields joined by a single line feed, no trailing line feed:
+
+```
+HS1
+<METHOD, upper case>
+<path and query exactly as sent>
+<timestamp>
+<nonce>
+<device ID, or empty on enroll>
+<lower-case hex SHA-256 of the request body>
+```
+
+`HS1` is the scheme version. Any change to the format gets a new version string.
+
+**Server checks, in order.** The first failure ends the request with a generic 401.
+
+1. All headers present and well-formed.
+2. Device exists and is not revoked.
+3. Timestamp within 300 seconds of server time.
+4. Signature valid for the stored public key.
+5. Nonce not seen before for this device. Nonces are stored in SQLite until their timestamp window has passed, so a restart does not reopen a replay window.
+
+A 401 caused by clock skew includes the server time so the app can tell Ryan his clock is wrong. Nothing else is disclosed.
+
+**Shared test vectors.** `testdata/signing-vectors.json` holds fixed inputs with their expected canonical strings, plus signatures made by a published test key. The Go server and the Kotlin client both run them, so the two implementations cannot drift.
+
+Responses are not signed. Their authenticity rests on the pinned TLS connection.
+
+## 5. Check-in
+
+### 5.1 Payload
+
+```json
+{
+  "schema": 1,
+  "sent_at": 1798000000,
+  "app_version": "0.1.0",
+  "android": { "sdk": 37, "security_patch": "2026-12-05" },
+  "posture": {
+    "score": 86,
+    "items": [
+      { "id": "usb_debugging", "state": "fail", "severity": "high" },
+      { "id": "play_protect", "state": "unknown", "severity": "medium" }
+    ]
+  },
+  "apps": {
+    "total": 142,
+    "risky": [
+      {
+        "package": "com.example.app",
+        "access": ["accessibility", "overlay"],
+        "access_basis": "granted",
+        "source": "sideload"
+      }
+    ]
+  }
+}
+```
+
+**Data minimization.** The phone sends the names of apps only when they hold high-risk access or came from outside Play. The full inventory stays on the phone; only its count is sent. No location, no network names, no phone number, no hardware identifiers, no device model.
+
+`access_basis` is `granted` when the phone could read the real grant state and `requested` when it could only see the manifest. The M3 device probe decides which is possible.
+
+### 5.2 Response
+
+```json
+{ "server_time": 1798000003, "interval_seconds": 3600, "commands": [] }
+```
+
+`commands` is always empty in v1. It is in the format now so that adding remote commands later (section 9) does not change the protocol.
+
+### 5.3 Scheduling on the phone
+
+| Worker | Period | Network | Does |
+|---|---|---|---|
+| Audit | 15 minutes (the Android minimum) | None | Recomputes posture and the app snapshot, compares with the last one, raises local notifications, and requests an immediate check-in if something changed |
+| Check-in | `interval_seconds`, default 1 hour | Connected | Sends the current report |
+
+Android may delay background work for apps that are rarely opened. The M3 probe measures the real cadence, and the missed-check-in threshold (12 hours) is deliberately loose for that reason.
+
+## 6. Alert rules
+
+Evaluated on the server at each check-in, plus a watchdog timer for silence.
+
+| Rule | Fires when | Priority | Repeats |
+|---|---|---|---|
+| `posture_drop` | An item of severity critical or high goes from pass to fail, or the score falls by 10 or more since the previous report | High; urgent for critical items | Once per transition. A low-priority "recovered" note when it passes again |
+| `risky_app_new` | A package appears in `risky` that was not there before, or gains a new kind of access | High | Once per package and access set |
+| `missed_checkin` | No report for longer than `HS_MISSED_CHECKIN_SECONDS` | High | Once, then every 24 hours while silent. A "back online" note on return |
+| `device_event` | A device is enrolled or revoked | Default | Once |
+
+Authentication failures (bad signature, replayed nonce, unknown device) are counted and visible through the admin tool. They do not page in v1.
+
+An alert is a row in the database first and a push second. If ntfy is down the alert is retried, and it is never lost from the history.
+
+Local notifications raised by the app itself, with no server involved: VPN not active, kill switch off, new app installed, check-in failing for more than 3 hours.
+
+## 7. Data model and retention
+
+SQLite, one file, in a volume.
+
+| Table | Holds | Purged |
+|---|---|---|
+| `devices` | ID, name, public key, attestation chain, enrolled and revoked times, last seen, last score | Never; revoked devices are kept as history |
+| `enroll_tokens` | Token hash, device name, expiry, used time | After 24 hours |
+| `checkins` | Device, received time, score, payload JSON | After the retention period |
+| `item_state` | Current state of each posture item per device, and since when | Overwritten in place |
+| `known_risky_apps` | Package, access set, first and last seen, per device | 90 days after last seen |
+| `alerts` | Rule, key, severity, text, created, delivered, resolved | After the retention period |
+| `nonces` | Device, nonce, expiry | After expiry (minutes) |
+| `meta` | Schema version | Never |
+
+A purge job runs daily and at start-up. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
+
+## 8. Android app
+
+### 8.1 Shape
+
+One Gradle module. Kotlin, Jetpack Compose, Material 3. minSdk 34, compileSdk and targetSdk 37.
+
+| Package | Contents |
+|---|---|
+| `diagnostics` | The M3 device probes and their JSON export |
+| `posture` | One class per check behind a common interface; scoring |
+| `audit` | App inventory, high-risk access detection, install source, snapshot diff |
+| `enroll` | Deep-link handling, arming window, confirmation, key generation |
+| `net` | Pinned TLS client, request signer |
+| `work` | Audit and check-in workers |
+| `notify` | Notification channels and local alerts |
+| `ui` | Screens: Posture, Apps, Server, Diagnostics |
+| `data` | Preferences and the last snapshot (DataStore, no database) |
+
+Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkManager, DataStore, OkHttp, kotlinx.serialization. No dependency-injection framework, no analytics, no crash reporter, no WebView, no Google Play services.
+
+### 8.2 Permissions
+
+Every permission in the merged manifest must appear in this table. CI compares the two and fails on a mismatch.
+
+| Permission | Kind | Why it is needed |
+|---|---|---|
+| `INTERNET` | Normal | Check-ins to the server |
+| `ACCESS_NETWORK_STATE` | Normal | Detect an active VPN and read Private DNS state |
+| `QUERY_ALL_PACKAGES` | Normal | The app audit must see every installed app, not only those that interact with this one |
+| `REQUEST_PASSWORD_COMPLEXITY` | Normal | Read the lock screen strength bucket |
+| `QUERY_ADVANCED_PROTECTION_MODE` | Normal (to be confirmed in M3) | Read whether Advanced Protection is on |
+| `POST_NOTIFICATIONS` | Runtime | Local alerts |
+| `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` | Normal | Not requested by homeshield directly. Merged in by WorkManager so scheduled work survives a reboot |
+
+Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. If the M3 probe shows that the tunnel address needs the Local Network permission after all, it is added here with its reason before it is added to the manifest.
+
+### 8.3 Hardening
+
+- `allowBackup="false"` and no data extraction rules that include app data.
+- Exported components: the launcher activity and the enrollment link activity. Nothing else.
+- Cleartext traffic disabled. The TLS client trusts exactly one public key.
+- Release builds are minified, not debuggable, and signed only in CI.
+- The device key never leaves the Keystore; the app stores no other secret.
+
+### 8.4 Posture checks and scoring
+
+Each item is `pass`, `fail` or `unknown`. `unknown` means the app could not read it and shows "check manually" with the Settings path.
+
+| Item | Severity | Passes when |
+|---|---|---|
+| `lock_screen_set` | Critical | A secure lock screen is set |
+| `lock_strength` | High | Complexity is medium or high |
+| `vpn_active` | Critical | The active network is a VPN |
+| `vpn_lockdown` | High | "Block connections without VPN" is on |
+| `root_indicators` | Critical | No `su` binary and no test-keys build |
+| `patch_age` | High | Security patch is 60 days old or less |
+| `advanced_protection` | High | Advanced Protection is on |
+| `usb_debugging` | High | Off |
+| `wireless_debugging` | High | Off |
+| `unknown_sources` | High | No non-system app may install other apps |
+| `developer_options` | Medium | Off |
+| `private_dns` | Medium | Automatic or Off (a provider hostname bypasses AdGuard) |
+| `play_protect` | Medium | Inferred on when Advanced Protection is on; otherwise unknown |
+| Theft Detection Lock, Offline Device Lock, Intrusion Logging, the always-on VPN app being WireGuard | Not scored | Always "check manually"; no API exposes them |
+
+Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items) ÷ (weight of items that are pass or fail). Unknown items are left out of both. If any critical item fails, the score is capped at 49.
+
+USB debugging and developer options are needed to update homeshield over ADB. Turning them on will lower the score and raise an alert. That is intended: it shows the alert path works, and it is a reminder to turn them off again.
+
+### 8.5 App audit
+
+| Access | Source |
+|---|---|
+| Accessibility service enabled | `AccessibilityManager` |
+| Device admin active | `DevicePolicyManager.getActiveAdmins()` |
+| Notification listener enabled | `NotificationManagerCompat` |
+| Overlay, usage access, all-files access, install other apps | App-ops state if readable on the device, otherwise the manifest request, labelled as such |
+
+Install source comes from `PackageManager.getInstallSourceInfo`: Play, another store, a local file, ADB, or preinstalled.
+
+New apps are found by comparing the package list with the last snapshot, every 15 minutes in the background and immediately while the app is open.
+
+## 9. Remote commands: design on paper, not built in v1
+
+SCOPE.md requires remote lock and wipe to be designed before they are built. This section is that design. Nothing here exists in v1 except the empty `commands` array in the check-in response.
+
+**Principles**
+
+1. **The server relays; it does not command.** The key that signs commands is not on the server. Compromising the server (T5, T7) must not be enough to lock or wipe the phone.
+2. **The phone pulls.** Commands are collected at check-in. The phone opens no listening port. A push may be used as a hint to check in sooner, and carries no authority.
+3. **Wipe needs two things held in two places.**
+
+**Keys**
+
+- *Command key:* an Ed25519 key pair generated on Ryan's laptop by the `hsctl` tool. The private key stays on the laptop, encrypted with a passphrase. The public key is installed on the phone in a one-time ceremony: shown as a fingerprint on both, confirmed by hand.
+- *Wipe secret:* a random secret generated on the phone and shown once as a QR code for Ryan's authenticator app. The phone keeps it encrypted under a Keystore key. The server never sees it.
+
+**Command envelope**
+
+```json
+{
+  "v": 1,
+  "id": "<random 128-bit>",
+  "device": "<device ID>",
+  "type": "lock",
+  "counter": 17,
+  "issued_at": 1798000000,
+  "expires_at": 1798000600,
+  "wipe_code": null
+}
+```
+
+Signed as a whole with the command key. `hsctl` uploads the signed blob to the server over the tunnel; the server stores it and hands it out at the phone's next check-in.
+
+**Phone checks, in order.** Any failure discards the command and reports the reason.
+
+1. Signature valid for the installed command key.
+2. `device` is this device.
+3. Current time is between `issued_at` and `expires_at`, and the lifetime is at most 10 minutes.
+4. `counter` is greater than the highest counter this phone has ever accepted. The phone stores that value durably; this is the replay protection, and it also makes the order of commands unambiguous.
+5. For `wipe` only: `wipe_code` is a valid time-based one-time code for the wipe secret at `issued_at`, give or take one 30-second step.
+
+Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A failed check never triggers a wipe.
+
+**Execution and acknowledgement.** `lock` calls `lockNow()` (device admin). `wipe` calls `wipeDevice()` (device owner). The phone posts a signed acknowledgement for `lock`; for `wipe` it posts "accepted" first, then wipes.
+
+**Open questions to settle when this is built**
+
+- A lost phone that has rebooted is locked before first unlock. Whether the app can run, the VPN can connect and a check-in can happen in that state decides whether remote wipe works when it matters most.
+- Expiry of 10 minutes against an hourly check-in means a command usually expires before it is collected. The command needs either a much longer lifetime, with the risks that brings, or a push-triggered early check-in.
+- Whether a wipe that also clears factory reset protection is ever wanted.
+
+**What v1 does so this is not blocked:** a versioned signing scheme, a check-in response with a `commands` field, a device table with room for a counter, and nothing else.
+
+## 10. Build and supply chain
+
+| Control | How |
+|---|---|
+| Container images | Pinned by digest in the compose file and Dockerfiles; a CI script fails on any unpinned image |
+| GitHub Actions | Pinned by commit SHA; same script checks |
+| Gradle | Version catalog with exact versions, no dynamic versions; wrapper checksum verified |
+| Go | `go.sum`; build with `-mod=readonly` |
+| Updates | Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions |
+| Secrets | gitleaks in CI on every push; `.env` and keystores gitignored |
+| Release | Tag-triggered workflow only. Builds, signs with the keystore from secrets, verifies with `apksigner`, publishes the APK and its SHA-256 |
+| Install | `adb install`. SETUP.md records the signing certificate fingerprint to compare against |
+
+## 11. Deployment targets
+
+| | Oracle VM (interim) | MacBook (final) |
+|---|---|---|
+| Architecture | arm64 | arm64 |
+| Docker | Native on Ubuntu | Inside a Linux VM (OrbStack, or Colima) |
+| WireGuard | Kernel module | Kernel module if the VM has it, otherwise the userspace fallback in the image |
+| Public port | Cloud network rule plus host firewall rule | Router port forward, if the ISP allows inbound |
+| Differences in the repo | `.env` only | `.env` only |
+
+Moving from one to the other is a fresh install, not a copy: new keys, new certificate, new enrollment. See the migration checklist in SETUP.md (written in M12).

@@ -1,6 +1,6 @@
 # SCOPE: homeshield
 
-Status: Phase 1 draft, awaiting approval. No code is written until this is approved and PLAN.md is approved after it.
+Status: approved 2026-12-23. Amended the same day to move Play Integrity out of v1.
 
 ## Problem
 
@@ -25,7 +25,7 @@ Layer on top of Android, do not duplicate it. The app (1) checks that native pro
 ## v1 must-haves
 
 1. **Server stack.** One `docker compose up` brings up WireGuard, AdGuard Home, the API (SQLite) and ntfy. A script generates the phone's WireGuard peer config as a QR code. AdGuard Home serves DNS through the tunnel. Only the WireGuard UDP port faces the internet; the API and ntfy listen only inside the tunnel. The same stack runs on the Oracle VM now and the MacBook later.
-2. **Posture screen.** A scored checklist in the Android app: lock screen strength, patch level age, Advanced Protection status, Private DNS, always-on VPN and kill switch, developer options, USB debugging, install-unknown-apps grants, Play Protect, Play Integrity verdict, root indicators. Each failing item deep-links to its setting.
+2. **Posture screen.** A scored checklist in the Android app: lock screen strength, patch level age, Advanced Protection status, Private DNS, always-on VPN and kill switch, developer options, USB debugging, install-unknown-apps grants, Play Protect, root indicators. Each failing item deep-links to its setting. An item the app cannot read is shown as "check manually", never as a pass. (Play Integrity was in the original list and moved to LATER.md on 2026-12-23; see docs/VERIFICATION.md item 9.)
 3. **App audit.** Lists apps holding high-risk access (accessibility, device admin, notification listener, overlay, usage access, all-files, install-packages), flags sideloaded apps, and raises an alert on any newly installed app.
 4. **Check-in and alerting.** The app reports posture to the API on a schedule, authenticated with a per-device Android Keystore key against a pinned server certificate. The server sends an ntfy alert when posture drops, when a new risky app appears, or when check-ins stop for a set period.
 5. **CI.** GitHub Actions runs lint, tests and a secret scan, and on a version tag builds a signed release APK and attaches it to a GitHub Release.
@@ -121,7 +121,7 @@ Treated as acceptance criteria, not nice-to-haves.
 ## Open risks
 
 1. **Alerts are only as available as the tunnel.** The API and ntfy are tunnel-only, so when the VPN is off the phone can neither report nor receive pushes. "VPN turned off" therefore surfaces as a local notification on the phone and as a missed check-in on the server, not as an instant push. And if the phone is lost, an alert sent only to that phone is useless: v1 needs a second ntfy subscriber.
-2. **Play Integrity needs Google.** Getting a verdict requires a Google Cloud project and a server-side call to Google to decode it, and an app not distributed through Play gets a limited verdict. That cuts against "no third-party cloud". Phase 2 will confirm the current rules; the fallback is to show it as an optional item or defer it in favor of hardware key attestation from LATER.md.
+2. **Play Integrity needs Google.** Resolved 2026-12-23: Phase 2 confirmed it requires a Google Cloud project and a server-side call to Google for every verdict, with a reduced verdict for an app not on Play. Moved to LATER.md behind hardware key attestation.
 3. **Docker on macOS is a Linux VM.** WireGuard in a container on an Apple Silicon Mac depends on UDP port publishing through the VM, on the VM's kernel supporting WireGuard (or a userspace fallback), and on the Mac never sleeping. This needs a spike early in the build, before the MacBook arrives, on any Apple Silicon Mac if one is available.
 4. **Oracle Always Free has catches.** Signup needs a credit card and sometimes fails; ARM capacity can be unavailable in a region; the free ARM allowance was halved in mid-2026 to 2 OCPU / 12 GB (still far more than this stack needs); and Oracle may reclaim free instances it considers idle (under 20% CPU at the 95th percentile over 7 days), which a quiet VPN box will be. Fallback is the small AMD micro shape or a roughly $5/month VPS. I could not open Oracle's own documentation from this session, so these figures come from search results and should be confirmed at signup.
 5. **Full tunnel through a datacenter IP.** While on Oracle, all phone traffic exits from a cloud address; some sites add CAPTCHAs or block those ranges. Phase 2 decides whether the interim setup routes everything or only DNS and the API.

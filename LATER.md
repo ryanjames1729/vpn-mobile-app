@@ -6,6 +6,8 @@ Nothing here is built in v1. Items are in rough priority order within each group
 
 - Hardware-backed key attestation verified by the home server (verified boot state, bootloader lock, patch level), in the style of GrapheneOS Auditor, so the phone's health is judged off-device and not by the app grading itself. First in line after v1 because it answers SCOPE.md risk 9.
 
+- Play Integrity verdict as an optional posture item. Moved out of v1 on 2026-12-23: it needs a Google Cloud project, a service account on the server and a call to Google for every verdict, and returns only basic device integrity for an app that is not on Play. Build only if hardware attestation turns out not to be enough.
+
 ## 2. Lock and theft (needs device owner)
 
 Requires provisioning the app as device owner over ADB, which normally means a factory reset. Ryan has agreed to do that later.

@@ -1,17 +1,17 @@
 # PLAN: homeshield v1
 
-Status: Phase 2 draft, awaiting approval. Built one milestone at a time, with a stop after each.
+Status: approved 2026-12-23. Built one milestone at a time, with a stop after each.
 
 Inputs: [SCOPE.md](SCOPE.md), [docs/VERIFICATION.md](docs/VERIFICATION.md), [LATER.md](LATER.md).
 
 ## Decisions
 
-### Need your answer
+### Answered by Ryan, 2026-12-23
 
-1. **Play Integrity: move to LATER (recommended) or keep in v1.** It needs a Google Cloud project and a call to Google's servers for every verdict, and returns only a basic verdict for an app that is not on Play. That cuts against the point of the project. If you agree, I amend must-have 2 in SCOPE.md to drop it and add it to LATER.md behind hardware attestation.
-2. **Android builds in this session: allow `dl.google.com` (recommended) or build only in CI.** The Android SDK is not installed here and its download host is blocked. With it allowed I can compile and run unit tests before pushing. Without it, every Android change is verified by pushing and waiting for GitHub Actions, which is slower and uses your Actions minutes.
+1. **Play Integrity moves to LATER.** SCOPE.md must-have 2 and LATER.md are amended.
+2. **Android builds run in the Claude session.** `dl.google.com` is allowed in the session's environment so the Android SDK can be installed and the app compiled and unit-tested before pushing.
 
-### Made, object if you disagree
+### Made by Claude, approved with the plan
 
 3. **API in Go.** Standard library plus `modernc.org/sqlite`. One static binary, small image, few dependencies to pin.
 4. **Self-built WireGuard image** (Alpine, `wireguard-tools`, `iptables`, QR tool, userspace fallback), about 100 lines of shell that we own. The firewall in this container is the security boundary for the whole server, so I want it explicit and reviewed, not inherited. It also covers the case where the Mac's Docker VM has no WireGuard kernel module. Fallback if it proves fiddly: `linuxserver/wireguard`.
@@ -29,7 +29,7 @@ Inputs: [SCOPE.md](SCOPE.md), [docs/VERIFICATION.md](docs/VERIFICATION.md), [LAT
 
 | Verified by | What |
 |---|---|
-| Me, in this session | Go unit tests, shell lint, Kotlin unit tests and lint (only if decision 2 is yes) |
+| Me, in this session | Go unit tests, shell lint, Kotlin unit tests and lint |
 | GitHub Actions | Everything above, secret scan, the server stack end to end with a test client inside a real WireGuard tunnel, signed APK build |
 | You, on real hardware | Anything on the Pixel, the Oracle VM, your router and the MacBook. I cannot reach these. Milestones that need you say so under "Needs you" |
 
@@ -38,7 +38,9 @@ Inputs: [SCOPE.md](SCOPE.md), [docs/VERIFICATION.md](docs/VERIFICATION.md), [LAT
 Order is chosen so the things only you can test (the phone, the cloud VM) start early, because those have the longest turnaround.
 
 ### M1. Threat model and architecture
-- [ ] Done
+- [x] Written 2026-12-23. Self-check below passed; awaiting Ryan's read.
+
+**Trace, must-haves to design:** 1 server stack → ARCHITECTURE §2; 2 posture → §8.4; 3 app audit → §8.5; 4 check-in and alerting → §3 to §6; 5 CI and release → §10. **Security requirements:** secrets → THREAT-MODEL "Secrets" and §2.9; device key and pinned certificate → §2.5, §3, §4; remote commands on paper → §9; permissions → §8.2; pinning → §10; retention → §7. **Adversaries:** T1 thief, T2 hostile network, T3 malicious app, T4 lost device each list what v1 does and what it does not.
 
 **Goal:** the design documents SCOPE.md requires before any code.
 
@@ -70,7 +72,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Goal:** a signed APK on your phone as early as possible, carrying a Diagnostics screen that answers the eleven untested questions in VERIFICATION.md from the real device.
 
-**Files:** `android/` (Gradle project, version catalog with pinned versions, one Compose activity, `diagnostics/` package, unit tests), `.github/workflows/release.yml`, additions to `ci.yml`, `docs/SETUP.md` (signing key and install sections).
+**Files:** `android/` (Gradle project, version catalog with pinned versions, one Compose activity, `diagnostics/` package, unit tests), `.github/workflows/release.yml`, additions to `ci.yml`, `scripts/check-permissions.sh` (fails CI if the merged manifest and the ARCHITECTURE.md permission table differ), `docs/SETUP.md` (signing key and install sections).
 
 - Diagnostics runs each probe, shows pass, fail or "blocked" with the raw result, and has a Share button that exports the results as JSON.
 - Release workflow: on a `v*` tag, build the release APK, sign it with the keystore from GitHub secrets, verify the signature, attach it to a GitHub Release with its SHA-256.
@@ -92,13 +94,13 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Goal:** the tunnel, and the firewall that keeps everything else private.
 
-**Files:** `server/compose.yaml`, `server/wireguard/Dockerfile`, `server/wireguard/entrypoint.sh`, `server/wireguard/firewall.sh`, `server/scripts/add-peer.sh`, `server/test/integration.sh`, `server/test/compose.test.yaml`, CI job.
+**Files:** `server/compose.yaml`, `server/wireguard/Dockerfile`, `server/wireguard/entrypoint.sh`, `server/wireguard/firewall.sh`, `server/scripts/init.sh`, `server/scripts/add-peer.sh`, `server/scripts/remove-peer.sh`, `server/test/integration.sh`, `server/test/compose.test.yaml`, CI job.
 
-- Keys are generated on first start into a volume, never into the repo.
-- Firewall: on the public interface accept only UDP 51820 and replies; accept everything on the tunnel interface; NAT tunnel clients out.
-- `add-peer.sh <name>` creates a peer and prints its config as a QR code. Supports more than one peer (phone, laptop).
+- Keys are generated on first start into a volume, never into the repo. `init.sh` creates `.env` with generated secrets.
+- Firewall exactly as ARCHITECTURE.md §2.3: only UDP 51820 from outside; from the tunnel only the listed service ports; no forwarding to private ranges or between peers; IPv6 dropped.
+- `add-peer.sh <name>` creates a peer and prints its config as a QR code, without keeping the peer's private key. `remove-peer.sh <name>` revokes one. Supports more than one peer (phone, laptop).
 
-**Verify:** CI integration test brings the stack up on a runner, starts a client container with a generated peer config, and asserts: handshake completes, client reaches `10.8.0.1`, client reaches the internet through the tunnel, and a scan from outside the tunnel finds only UDP 51820.
+**Verify:** CI integration test brings the stack up on a runner, starts a client container with a generated peer config, and asserts: handshake completes, client reaches `10.8.0.1`, client reaches the internet through the tunnel, client cannot reach a private address through the tunnel, a removed peer can no longer connect, and a scan from outside the tunnel finds only UDP 51820.
 
 **Routing:** sonnet, medium effort, main thread. Opus for a second read of `firewall.sh`.
 
@@ -154,7 +156,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Files:** `server/compose.yaml`, `server/ntfy/server.yml`, `server/api/internal/alerts/`, `server/api/internal/watchdog/`, `server/test/integration.sh`, `docs/SETUP.md` (ntfy app and second subscriber).
 
 - ntfy: deny by default, one publish token for the API, one read token for you.
-- Rules: posture score drops or a critical item flips; a new app with high-risk access appears; no check-in for the configured period. Each alert fires once per event, not once per check-in.
+- Rules as ARCHITECTURE.md §6: posture drop, new risky app, missed check-in, device enrolled or revoked. Each alert fires once per event, not once per check-in.
+- SETUP.md gains the lost-phone runbook: remove the peer, revoke the device.
 
 **Verify:** Go tests with a fake clock for each rule and for de-duplication. Integration test: `hsctl` sends a healthy check-in then a degraded one and the test reads the alert from the ntfy topic; a silent device triggers the missed-check-in alert. You redeploy on Oracle and subscribe the phone and a laptop.
 
@@ -199,7 +202,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Files:** `android/app/src/main/.../enroll/`, `.../net/` (pinned TLS client, request signer), `.../work/CheckInWorker.kt`, `.../notify/`, unit tests, `docs/SETUP.md` (enrollment).
 
-- Device key generated in the Keystore, StrongBox when available, never exportable.
+- Enrollment as ARCHITECTURE.md §3: links are accepted only for 5 minutes after tapping "Enroll", and only after the server address and certificate fingerprint are confirmed on screen.
+- Device key generated in the Keystore, StrongBox when available, never exportable. The attestation chain is sent at enrollment and stored unverified.
 - Request signer passes the same `signing-vectors.json` cases as the Go server.
 - Check-in payload: posture items, score, app audit summary. No location, no identifiers beyond the enrolled device ID.
 - Local notification when the tunnel is down or lockdown is off, since the server cannot be reached to say so.
