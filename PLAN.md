@@ -75,7 +75,9 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Checked so far (commit 5d60c7e):** CI builds the release APK and passes 29 unit tests and lint with no findings. The permission check passes: all 9 permissions in the APK are in the ARCHITECTURE.md table. A separate CI job installs a release build, signed with a throwaway key, on an Android 17 emulator, taps Run checks, and sees all 14 probes finish with no crash. The signing check was tried with a throwaway key: it passes on a match and fails on a mismatch or an unsigned APK.
 
-**Not checked yet:** the Release workflow with the real key (acceptance checks 6 and 13), `adb install` under Advanced Protection, and what the probes report on the Pixel. An emulator's answers are not the phone's.
+**Checked 2026-12-24:** the Release workflow with the real key. Release `v0.0.1` was published with the APK and its checksum, and the workflow's signature check matched the fingerprint recorded in `android/signing-cert.sha256` (the workflow half of acceptance check 13).
+
+**Not checked yet:** `adb install` under Advanced Protection (acceptance check 6), and what the probes report on the Pixel. An emulator's answers are not the phone's.
 
 **Added beyond the planned files:** `scripts/version-code.sh`, `scripts/verify-gradle-wrapper.sh`, `scripts/verify-apk-signature.sh`, `scripts/emulator-smoke-test.sh` and `.github/workflows/android-smoke.yml`. Two secrets are needed, not four.
 
