@@ -88,6 +88,14 @@ else
 fi
 check "wireguard is healthy" test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q wireguard)")" = healthy
 check "adguard is healthy" test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q adguard)")" = healthy
+check "api is healthy" test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q api)")" = healthy
+link="$(scripts/enroll.sh phone --link-only 2>/dev/null || true)"
+if [[ "$link" == "homeshield://enroll?"*"u=https%3A%2F%2F10.8.0.1%3A8443"* ]]; then
+  ok "enroll.sh gives a link to the API's tunnel address"
+else
+  bad "enroll.sh gives a link to the API's tunnel address"
+fi
+check "admin.sh lists devices (none yet)" bash -c 'scripts/admin.sh devices | grep -q "^ID "'
 published="$(docker compose ps --format '{{.Ports}}' | grep -o '[0-9]*/[a-z]*' | sort -u | tr '\n' ' ')"
 if [[ "$published" == "51820/udp " ]]; then ok "the only published port is 51820/udp"; else bad "the only published port is 51820/udp (got \"$published\")"; fi
 check "the upstream in use is the encrypted default" \

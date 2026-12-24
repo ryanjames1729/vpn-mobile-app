@@ -141,7 +141,52 @@ services:
       start_period: 30s
       start_interval: 2s
 
+  # The API: enrollment and signed check-ins. Listens on 10.8.0.1:8443 only,
+  # with its own self-signed certificate, which it creates on first start.
+  # No published ports.
+  api:
+    logging: *logging
+    build: ./api
+    image: homeshield/api:local
+    restart: unless-stopped
+    network_mode: service:wireguard
+    depends_on:
+      wireguard:
+        condition: service_healthy
+        restart: true
+    # The guard restarts this service if the wireguard container, whose
+    # network it shares, is ever replaced underneath it.
+    entrypoint: ["/bin/sh", "/hs/netns-guard.sh"]
+    command: ["/usr/local/bin/homeshield-api", "serve"]
+    environment:
+      HS_CHECKIN_INTERVAL_SECONDS: ${HS_CHECKIN_INTERVAL_SECONDS:-3600}
+      HS_RETENTION_DAYS: ${HS_RETENTION_DAYS:-90}
+    volumes:
+      - ./common/netns-guard.sh:/hs/netns-guard.sh:ro
+      - api-data:/data
+      - tls:/tls
+    # Not root, no capabilities, nothing writable except its two volumes.
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    healthcheck:
+      # Asks its own /healthz over TLS, accepting only its own certificate.
+      test: ["CMD", "/usr/local/bin/homeshield-api", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+      start_interval: 2s
+
 volumes:
   wireguard:
   adguard-conf:
   adguard-work:
+  api-data:
+  # The API's certificate and key. Losing this volume means re-enrolling the phone.
+  tls:

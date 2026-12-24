@@ -1,7 +1,4 @@
-# Dependabot keeps pinned versions moving. Each ecosystem is added in the
-# milestone that creates its directory, so Dependabot never reports a missing
-# manifest:
-#   M7  gomod, docker   /server/api
+# Dependabot keeps pinned versions moving.
 #
 # Not covered by Dependabot, update by hand: the gitleaks version and checksum
 # in scripts/install-gitleaks.sh.
@@ -21,12 +18,21 @@ updates:
     commit-message:
       prefix: android
 
-  # The Alpine base image of the containers built here.
+  # The base images of the containers built here (Alpine, and Go for the API).
   - package-ecosystem: docker
     directories:
       - /server/wireguard
       - /server/adguard
+      - /server/api
       - /server/test
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: server
+
+  # The API's Go modules, pinned by hash in go.sum.
+  - package-ecosystem: gomod
+    directory: /server/api
     schedule:
       interval: weekly
     commit-message:

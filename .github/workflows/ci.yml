@@ -88,8 +88,38 @@ jobs:
       - name: Check the APK's permissions against the documented table
         run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
 
+  api:
+    name: Server API tests (Go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server/api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/api/go.mod
+          cache-dependency-path: server/api/go.sum
+
+      - name: Formatting
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; echo "run gofmt on the files above"; exit 1; }
+
+      - name: Dependencies match go.sum
+        run: go mod verify
+
+      - name: Vet
+        run: go vet -mod=readonly ./...
+
+      # Includes the shared signing vectors in testdata/signing-vectors.json.
+      - name: Tests, with the race detector
+        run: go test -mod=readonly -race ./...
+
   server:
-    name: Server tunnel and firewall (${{ matrix.mode }} WireGuard, ${{ matrix.arch }})
+    name: Server tunnel, firewall, DNS and API (${{ matrix.mode }} WireGuard, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -112,7 +142,7 @@ jobs:
         if: matrix.mode == 'kernel'
         run: sudo modprobe wireguard
 
-      - name: Build the images and test the tunnel and firewall
+      - name: Build the images and test the tunnel, firewall, DNS and API
         env:
           HS_TEST_MODE: ${{ matrix.mode }}
         run: server/test/integration.sh "$HS_TEST_MODE"

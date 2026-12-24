@@ -1,0 +1,560 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/auth"
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/store"
+)
+
+var ctx = context.Background()
+
+// world is a server with a clock the test controls.
+type world struct {
+	t       *testing.T
+	store   *store.Store
+	handler http.Handler
+	now     time.Time
+	logs    *bytes.Buffer
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	w := &world{t: t, store: s, now: time.Unix(1798000000, 0), logs: &bytes.Buffer{}}
+	w.handler = New(Config{
+		Store:    s,
+		Now:      func() time.Time { return w.now },
+		Interval: time.Hour,
+		Limiter:  NewRateLimiter(1000, 1000),
+		Log:      slog.New(slog.NewJSONHandler(w.logs, nil)),
+	})
+	return w
+}
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+// request describes one signed request; tests override fields to break it.
+type request struct {
+	path      string
+	deviceID  string
+	key       *ecdsa.PrivateKey
+	body      []byte
+	timestamp int64
+	nonce     string
+	// signedBody and signedPath, when set, are what gets signed instead of
+	// what gets sent.
+	signedBody []byte
+	signedPath string
+	mutate     func(*http.Request)
+}
+
+func (w *world) send(q request) (int, map[string]any) {
+	w.t.Helper()
+	if q.timestamp == 0 {
+		q.timestamp = w.now.Unix()
+	}
+	if q.nonce == "" {
+		q.nonce, _ = auth.NewNonce()
+	}
+	signedBody, signedPath := q.body, q.path
+	if q.signedBody != nil {
+		signedBody = q.signedBody
+	}
+	if q.signedPath != "" {
+		signedPath = q.signedPath
+	}
+	ts := strconv.FormatInt(q.timestamp, 10)
+	sig, err := auth.Sign(q.key, auth.Canonical("POST", signedPath, ts, q.nonce, q.deviceID, signedBody))
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	r := httptest.NewRequest("POST", q.path, bytes.NewReader(q.body))
+	if q.deviceID != "" {
+		r.Header.Set(auth.HeaderDevice, q.deviceID)
+	}
+	r.Header.Set(auth.HeaderTimestamp, ts)
+	r.Header.Set(auth.HeaderNonce, q.nonce)
+	r.Header.Set(auth.HeaderSignature, sig)
+	if q.mutate != nil {
+		q.mutate(r)
+	}
+	return w.do(r)
+}
+
+func (w *world) do(r *http.Request) (int, map[string]any) {
+	w.t.Helper()
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r)
+	var body map[string]any
+	if strings.HasPrefix(rec.Header().Get("Content-Type"), "application/json") {
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			w.t.Fatalf("response is not JSON: %q", rec.Body.String())
+		}
+	}
+	return rec.Code, body
+}
+
+func (w *world) token(name string) string {
+	w.t.Helper()
+	token, hash, err := auth.NewToken()
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	if err := w.store.CreateToken(ctx, hash, name, w.now, 15*time.Minute); err != nil {
+		w.t.Fatal(err)
+	}
+	return token
+}
+
+func enrollBody(t *testing.T, token string, pub any) []byte {
+	t.Helper()
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{"token": token, "public_key": b64.EncodeToString(der), "attestation": []string{b64.EncodeToString([]byte("cert"))}})
+	return body
+}
+
+// enroll enrolls a fresh device and returns its ID and key.
+func (w *world) enroll() (string, *ecdsa.PrivateKey) {
+	w.t.Helper()
+	key := newKey(w.t)
+	status, body := w.send(request{path: "/v1/enroll", key: key, body: enrollBody(w.t, w.token("pixel"), &key.PublicKey)})
+	if status != 200 {
+		w.t.Fatalf("enroll: %d %v", status, body)
+	}
+	return body["device_id"].(string), key
+}
+
+func report(score int) []byte {
+	return []byte(`{"schema":1,"sent_at":1798000000,"app_version":"0.1.0","android":{"sdk":37,"security_patch":"2026-12-05"},` +
+		`"posture":{"score":` + strconv.Itoa(score) + `,"items":[{"id":"usb_debugging","state":"fail","severity":"high"}]},` +
+		`"apps":{"total":142,"risky":[{"package":"com.example.app","access":["accessibility","overlay"],"access_basis":"granted","source":"sideload"}]}}`)
+}
+
+func (w *world) checkins(deviceID string) int {
+	w.t.Helper()
+	n, err := w.store.CheckinCount(ctx, deviceID)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return n
+}
+
+// refused asserts a generic 401 that discloses nothing.
+func (w *world) refused(what string, status int, body map[string]any) {
+	w.t.Helper()
+	if status != 401 {
+		w.t.Errorf("%s: status %d, want 401", what, status)
+		return
+	}
+	if len(body) != 1 || body["error"] != "unauthorized" {
+		w.t.Errorf("%s: a refusal must say only \"unauthorized\", got %v", what, body)
+	}
+}
+
+func (w *world) failures() map[string]int {
+	w.t.Helper()
+	rows, err := w.store.Failures(ctx)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	out := map[string]int{}
+	for _, f := range rows {
+		out[f.Reason] += f.Count
+	}
+	return out
+}
+
+func TestHealth(t *testing.T) {
+	w := newWorld(t)
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, httptest.NewRequest("GET", "/healthz", nil))
+	if rec.Code != 200 || rec.Body.String() != "ok\n" {
+		t.Fatalf("healthz: %d %q", rec.Code, rec.Body.String())
+	}
+	for _, r := range []*http.Request{
+		httptest.NewRequest("GET", "/v1/checkin", nil),
+		httptest.NewRequest("GET", "/v1/enroll", nil),
+		httptest.NewRequest("GET", "/admin", nil),
+		httptest.NewRequest("GET", "/", nil),
+		httptest.NewRequest("POST", "/healthz", nil),
+	} {
+		if status, _ := w.do(r); status != 404 && status != 405 {
+			t.Errorf("%s %s: status %d, want 404 or 405", r.Method, r.URL.Path, status)
+		}
+	}
+}
+
+func TestEnrollAndCheckIn(t *testing.T) {
+	w := newWorld(t)
+	key := newKey(t)
+	status, body := w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, w.token("pixel"), &key.PublicKey)})
+	if status != 200 {
+		t.Fatalf("enroll: %d %v", status, body)
+	}
+	id := body["device_id"].(string)
+	if !auth.ValidDeviceID(id) || body["server_time"] != float64(w.now.Unix()) || body["interval_seconds"] != float64(3600) {
+		t.Fatalf("enroll response: %v", body)
+	}
+	device, err := w.store.Device(ctx, id)
+	if err != nil || device.Name != "pixel" {
+		t.Fatalf("stored device: %+v, %v (the name comes from the token)", device, err)
+	}
+
+	w.now = w.now.Add(time.Minute)
+	status, body = w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(86)})
+	if status != 200 {
+		t.Fatalf("check-in: %d %v", status, body)
+	}
+	commands, ok := body["commands"].([]any)
+	if !ok || len(commands) != 0 || body["interval_seconds"] != float64(3600) || body["server_time"] != float64(w.now.Unix()) {
+		t.Errorf("check-in response: %v", body)
+	}
+	device, _ = w.store.Device(ctx, id)
+	if w.checkins(id) != 1 || device.LastScore == nil || *device.LastScore != 86 {
+		t.Errorf("check-in not stored: count %d, device %+v", w.checkins(id), device)
+	}
+	if len(w.failures()) != 0 {
+		t.Errorf("no failures expected, have %v", w.failures())
+	}
+}
+
+func TestEnrollRefusals(t *testing.T) {
+	w := newWorld(t)
+	key, other := newKey(t), newKey(t)
+
+	status, body := w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", &key.PublicKey)})
+	w.refused("unknown token", status, body)
+
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, "short", &key.PublicKey)})
+	w.refused("malformed token", status, body)
+
+	// Signed by a key other than the one being enrolled: no proof of possession.
+	token := w.token("pixel")
+	status, body = w.send(request{path: "/v1/enroll", key: other, body: enrollBody(t, token, &key.PublicKey)})
+	w.refused("signature by another key", status, body)
+
+	// A failed attempt does not burn the token; the real phone can still use it.
+	rsaKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &rsaKey.PublicKey)})
+	w.refused("RSA key", status, body)
+	p384, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &p384.PublicKey)})
+	w.refused("P-384 key", status, body)
+
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &key.PublicKey),
+		mutate: func(r *http.Request) { r.Header.Set(auth.HeaderDevice, strings.Repeat("0", 32)) }})
+	w.refused("device header on enroll", status, body)
+
+	status, _ = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &key.PublicKey)})
+	if status != 200 {
+		t.Fatalf("the token should still work after refused attempts, got %d", status)
+	}
+
+	// Used once: the same token, even with the same key, is refused.
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &key.PublicKey)})
+	w.refused("reused token", status, body)
+
+	// Expired: one second past its 15 minutes.
+	late := w.token("pixel")
+	w.now = w.now.Add(15*time.Minute + time.Second)
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, late, &key.PublicKey)})
+	w.refused("expired token", status, body)
+
+	if devices, _ := w.store.Devices(ctx); len(devices) != 1 {
+		t.Errorf("want exactly one device after all that, have %d", len(devices))
+	}
+	f := w.failures()
+	if f[reasonBadToken] != 4 || f[reasonBadSignature] != 1 || f[reasonBadKey] != 2 || f[reasonMalformed] != 1 {
+		t.Errorf("failure counters: %v", f)
+	}
+}
+
+func TestCheckinRefusals(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	stranger := newKey(t)
+	good := func() request { return request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)} }
+
+	// Wrong key.
+	q := good()
+	q.key = stranger
+	status, body := w.send(q)
+	w.refused("wrong key", status, body)
+
+	// Body changed after signing.
+	q = good()
+	q.signedBody = report(10)
+	status, body = w.send(q)
+	w.refused("tampered body", status, body)
+
+	// Signature made for another path or with a query string that was not sent.
+	q = good()
+	q.signedPath = "/v1/enroll"
+	status, body = w.send(q)
+	w.refused("signature for another path", status, body)
+	q = good()
+	q.path, q.signedPath = "/v1/checkin?x=1", "/v1/checkin"
+	status, body = w.send(q)
+	w.refused("query string not covered by the signature", status, body)
+
+	// Unknown device, with an otherwise valid signature.
+	q = good()
+	q.deviceID = strings.Repeat("0", 32)
+	status, body = w.send(q)
+	w.refused("unknown device", status, body)
+
+	// A second device's key cannot speak for the first.
+	id2, key2 := w.enroll()
+	q = good()
+	q.key = key2
+	status, body = w.send(q)
+	w.refused("another device's key", status, body)
+	if id2 == id {
+		t.Fatal("two devices got the same ID")
+	}
+
+	// Missing or malformed headers.
+	for _, name := range []string{auth.HeaderDevice, auth.HeaderTimestamp, auth.HeaderNonce, auth.HeaderSignature} {
+		q = good()
+		q.mutate = func(r *http.Request) { r.Header.Del(name) }
+		status, body = w.send(q)
+		w.refused("without "+name, status, body)
+	}
+	q = good()
+	q.mutate = func(r *http.Request) { r.Header.Set(auth.HeaderSignature, "AAAA") }
+	status, body = w.send(q)
+	w.refused("garbage signature", status, body)
+
+	if w.checkins(id) != 0 {
+		t.Fatalf("no refused request may be stored; have %d", w.checkins(id))
+	}
+	f := w.failures()
+	if f[reasonBadSignature] != 6 || f[reasonUnknownDevice] != 1 || f[reasonMalformed] != 4 {
+		t.Errorf("failure counters: %v", f)
+	}
+	// The unknown device ID, which the sender chose, was not stored.
+	rows, _ := w.store.Failures(ctx)
+	for _, row := range rows {
+		if row.Reason == reasonUnknownDevice && row.DeviceID != "" {
+			t.Errorf("a made-up device ID was stored: %q", row.DeviceID)
+		}
+	}
+}
+
+func TestStaleTimestamps(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	for offset, wantOK := range map[int64]bool{0: true, 300: true, -300: true, 301: false, -301: false, -86400: false, 86400: false} {
+		status, body := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90), timestamp: w.now.Unix() + offset})
+		switch {
+		case wantOK && status != 200:
+			t.Errorf("offset %d: status %d, want 200", offset, status)
+		case !wantOK:
+			// The one disclosure: the server's time, so the app can report a wrong clock.
+			if status != 401 || body["error"] != "unauthorized" || body["server_time"] != float64(w.now.Unix()) || len(body) != 2 {
+				t.Errorf("offset %d: %d %v, want 401 with server_time only", offset, status, body)
+			}
+		}
+	}
+	if w.checkins(id) != 3 || w.failures()[reasonStale] != 4 {
+		t.Errorf("stored %d check-ins, failures %v", w.checkins(id), w.failures())
+	}
+
+	// Enrollment obeys the same window.
+	fresh := newKey(t)
+	status, body := w.send(request{path: "/v1/enroll", key: fresh, body: enrollBody(t, w.token("p"), &fresh.PublicKey), timestamp: w.now.Unix() - 301})
+	if status != 401 || body["server_time"] == nil {
+		t.Errorf("stale enroll: %d %v", status, body)
+	}
+}
+
+func TestReplay(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	id2, key2 := w.enroll()
+	nonce, _ := auth.NewNonce()
+	sentAt := w.now.Unix()
+	q := request{path: "/v1/checkin", deviceID: id, key: key, body: report(90), nonce: nonce, timestamp: sentAt}
+
+	if status, _ := w.send(q); status != 200 {
+		t.Fatalf("first use: %d", status)
+	}
+	status, body := w.send(q)
+	w.refused("same nonce again", status, body)
+
+	// Still refused at the far edge of the window, and after a purge in between:
+	// the nonce outlives the period in which its timestamp is acceptable.
+	w.now = w.now.Add(300 * time.Second)
+	if _, err := w.store.Purge(ctx, w.now, 90*24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	status, body = w.send(q)
+	w.refused("replay at the edge of the window", status, body)
+
+	// Past the window the nonce may be purged, and then the timestamp refuses it.
+	w.now = w.now.Add(2 * time.Second)
+	if r, _ := w.store.Purge(ctx, w.now, 90*24*time.Hour); r.Nonces == 0 {
+		t.Error("the expired nonce should have been purged")
+	}
+	status, body = w.send(q)
+	if status != 401 || body["server_time"] == nil {
+		t.Errorf("replay after the window: %d %v, want a stale-timestamp refusal", status, body)
+	}
+
+	// The same nonce from a different device is not a replay.
+	if status, _ := w.send(request{path: "/v1/checkin", deviceID: id2, key: key2, body: report(70), nonce: nonce}); status != 200 {
+		t.Errorf("same nonce, other device: %d", status)
+	}
+	if w.checkins(id) != 1 || w.checkins(id2) != 1 || w.failures()[reasonReplay] != 2 {
+		t.Errorf("stored %d and %d, failures %v", w.checkins(id), w.checkins(id2), w.failures())
+	}
+}
+
+func TestRevokedDevice(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	if status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)}); status != 200 {
+		t.Fatal("check-in before revocation should work")
+	}
+	if err := w.store.Revoke(ctx, id, w.now); err != nil {
+		t.Fatal(err)
+	}
+	status, body := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)})
+	w.refused("revoked device", status, body)
+	if w.checkins(id) != 1 || w.failures()[reasonRevoked] != 1 {
+		t.Errorf("stored %d, failures %v", w.checkins(id), w.failures())
+	}
+}
+
+func TestInvalidReportIsRefusedAfterAuthentication(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	bad := map[string]string{
+		"not JSON":           `nope`,
+		"two values":         string(report(90)) + `{}`,
+		"wrong schema":       `{"schema":2,"app_version":"1","posture":{"score":90}}`,
+		"no score":           `{"schema":1,"app_version":"1","posture":{}}`,
+		"score too high":     `{"schema":1,"app_version":"1","posture":{"score":101}}`,
+		"score negative":     `{"schema":1,"app_version":"1","posture":{"score":-1}}`,
+		"no app version":     `{"schema":1,"posture":{"score":90}}`,
+		"bad state":          `{"schema":1,"app_version":"1","posture":{"score":90,"items":[{"id":"x","state":"maybe","severity":"high"}]}}`,
+		"bad severity":       `{"schema":1,"app_version":"1","posture":{"score":90,"items":[{"id":"x","state":"pass","severity":"extreme"}]}}`,
+		"item id with space": `{"schema":1,"app_version":"1","posture":{"score":90,"items":[{"id":"x y","state":"pass","severity":"high"}]}}`,
+		"duplicate item":     `{"schema":1,"app_version":"1","posture":{"score":90,"items":[{"id":"x","state":"pass","severity":"high"},{"id":"x","state":"fail","severity":"high"}]}}`,
+		"bad package name":   `{"schema":1,"app_version":"1","posture":{"score":90},"apps":{"total":1,"risky":[{"package":"a b","source":"play"}]}}`,
+		"access, no basis":   `{"schema":1,"app_version":"1","posture":{"score":90},"apps":{"total":1,"risky":[{"package":"a.b","access":["overlay"],"source":"play"}]}}`,
+	}
+	for name, body := range bad {
+		status, reply := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: []byte(body)})
+		if status != 400 || reply["error"] == nil {
+			t.Errorf("%s: %d %v, want 400", name, status, reply)
+		}
+	}
+	if w.checkins(id) != 0 {
+		t.Errorf("an invalid report must not be stored; have %d", w.checkins(id))
+	}
+	// The minimal valid report is accepted.
+	status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: []byte(`{"schema":1,"app_version":"0.1.0","posture":{"score":0}}`)})
+	if status != 200 {
+		t.Errorf("minimal report: %d", status)
+	}
+}
+
+func TestBodyCap(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	big := bytes.Repeat([]byte(" "), MaxBodyBytes+1)
+	status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: big})
+	if status != http.StatusRequestEntityTooLarge {
+		t.Errorf("oversized body: %d, want 413", status)
+	}
+	// Exactly at the cap it is read (and then refused as a report, not as too large).
+	atCap := append(report(90), bytes.Repeat([]byte(" "), MaxBodyBytes-len(report(90)))...)
+	status, _ = w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: atCap})
+	if status != 200 {
+		t.Errorf("body at the cap: %d, want 200", status)
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	w.handler = New(Config{Store: w.store, Now: func() time.Time { return w.now }, Interval: time.Hour,
+		Limiter: NewRateLimiter(1, 3), Log: slog.New(slog.NewJSONHandler(io.Discard, nil))})
+
+	statuses := []int{}
+	for i := 0; i < 5; i++ {
+		status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)})
+		statuses = append(statuses, status)
+	}
+	if got := fmt.Sprint(statuses); got != "[200 200 200 429 429]" {
+		t.Fatalf("statuses %s, want three accepted then refused", got)
+	}
+	// Another address has its own allowance.
+	r := httptest.NewRequest("POST", "/v1/checkin", nil)
+	r.RemoteAddr = "10.8.0.9:1234"
+	if status, _ := w.do(r); status == 429 {
+		t.Error("the limit must be per source address")
+	}
+	// Two seconds later two more are allowed.
+	w.now = w.now.Add(2 * time.Second)
+	for i, want := range []int{200, 200, 429} {
+		if status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)}); status != want {
+			t.Errorf("after refill, request %d: %d, want %d", i, status, want)
+		}
+	}
+}
+
+func TestLogsCarryNoBodiesOrSecrets(t *testing.T) {
+	w := newWorld(t)
+	key := newKey(t)
+	token := w.token("pixel")
+	w.send(request{path: "/v1/enroll", key: key, body: enrollBody(t, token, &key.PublicKey)})
+	id, key2 := w.enroll()
+	w.send(request{path: "/v1/checkin", deviceID: id, key: key2, body: report(86)})
+	w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(86)})
+
+	logs := w.logs.String()
+	for _, secret := range []string{token, "com.example.app", "usb_debugging", "security_patch"} {
+		if strings.Contains(logs, secret) {
+			t.Errorf("the log contains %q", secret)
+		}
+	}
+	for _, expected := range []string{`"endpoint":"checkin"`, `"status":401`, `"reason":"bad_signature"`, `"device":"` + id + `"`} {
+		if !strings.Contains(logs, expected) {
+			t.Errorf("the log lacks %s:\n%s", expected, logs)
+		}
+	}
+}

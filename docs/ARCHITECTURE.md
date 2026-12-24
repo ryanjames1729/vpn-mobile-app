@@ -40,14 +40,14 @@ Two programs are written for this project: the Go API service and the Kotlin And
 |---|---|---|---|
 | `wireguard` | Built here from Alpine: `wireguard-tools`, `nftables`, a QR encoder, and a userspace WireGuard fallback (`wireguard-go`) | Tunnel endpoint, firewall, NAT. Owns the network namespace the other three join | UDP 51820 on the public interface |
 | `adguard` | `adguard/adguardhome`, pinned by digest | DNS for tunnel clients, blocklists, query log | `10.8.0.1:53` (DNS), `10.8.0.1:3000` (admin) |
-| `api` | Built here from Go source, distroless base | Enrollment, check-ins, alert rules, retention | `10.8.0.1:8443` (TLS 1.3) |
+| `api` | Built here from Go source, on the same Alpine base as `wireguard` (the restart wrapper below needs a shell) | Enrollment, check-ins, alert rules, retention | `10.8.0.1:8443` (TLS 1.3) |
 | `ntfy` | `binwiederhier/ntfy`, pinned by digest | Push alerts | `10.8.0.1:2586` (TLS), `127.0.0.1:2587` (plain, for the API only) |
 
 `adguard`, `api` and `ntfy` run with `network_mode: service:wireguard`. They have no network of their own and no published ports. They start only after `wireguard` reports healthy (tunnel interface up, firewall loaded).
 
 **Following a restart.** If Docker restarts the `wireguard` container, that container gets a new network and anything sharing the old one is left running but unreachable. Each sharing service is therefore started through a small wrapper, `server/common/netns-guard.sh`: it waits for the tunnel address before starting the service, and exits when Docker's interfaces vanish from its network, so Docker's restart policy starts the service again on the new network. The same wrapper covers a reboot, where Docker starts containers in no particular order. Every service listens on `10.8.0.1` (or loopback) only, and that address exists only after the firewall has loaded, so nothing can listen before the firewall is in place.
 
-**Privileges.** `wireguard` runs as root with the single capability `NET_ADMIN`. `adguard` runs as an unprivileged user with no capabilities; it can listen on port 53 because the shared network allows unprivileged processes to bind low ports (`net.ipv4.ip_unprivileged_port_start=0`, set on the `wireguard` service). All containers have a read-only root filesystem and `no-new-privileges`.
+**Privileges.** `wireguard` runs as root with the single capability `NET_ADMIN`. `api` and `adguard` run as an unprivileged user with no capabilities; `adguard` it can listen on port 53 because the shared network allows unprivileged processes to bind low ports (`net.ipv4.ip_unprivileged_port_start=0`, set on the `wireguard` service). All containers have a read-only root filesystem and `no-new-privileges`.
 
 ### 2.2 Addressing
 
@@ -118,9 +118,9 @@ On the phone: import into the official WireGuard app, then in Android settings t
 
 ### 2.5 TLS
 
-`gen-cert.sh` creates one self-signed EC P-256 certificate with the subject alternative name `IP:10.8.0.1`, valid for ten years, used by both the API and ntfy. The private key stays in a server volume.
+The API creates one self-signed EC P-256 certificate the first time it starts, with the subject alternative name `IP:10.8.0.1`, valid for ten years, used by both the API and ntfy. The certificate and its private key live in the `tls` volume, the key readable by the service user only. An existing pair is never replaced: if one of the two files is missing the API refuses to start, because the phone is pinned to the old key. (The plan had a `gen-cert.sh` script for this. Doing it in the API removes a container and a dependency on `openssl`, and lets the certificate's properties be unit tested.)
 
-The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted. The ntfy app is given the certificate file once, through its own certificate settings.
+The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. Its **fingerprint**, for a person to compare by eye, is the first 8 bytes of that hash as four groups of hex, for example `3FA9-01C2-77B0-E4D1`. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted. The ntfy app is given the certificate file once, through its own certificate settings.
 
 Changing the certificate means re-enrolling. That is deliberate: the only planned change is the migration to the MacBook, which re-enrolls anyway.
 
@@ -136,9 +136,11 @@ Go, standard library HTTP server, `modernc.org/sqlite` for storage. No web frame
 | `POST /v1/enroll` | One-time token, plus a signature by the key being enrolled | Register a device |
 | `POST /v1/checkin` | Device signature | Submit a posture report |
 
-There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment token, list devices, revoke a device, list alerts, purge now. The scripts in `server/scripts/` wrap these. Anyone who can run that command already has the server.
+There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment link, show the pin, list devices, revoke a device, show counts of refused requests, purge now (listing alerts arrives with M8). `server/scripts/enroll.sh` and `server/scripts/admin.sh` wrap these. Anyone who can run that command already has the server.
 
-Request bodies are capped at 256 KB. Requests are rate-limited per source address. Logs record device ID, endpoint, status and failure reason, never bodies.
+Request bodies are capped at 256 KB. Requests are rate-limited per source address (a burst of 30, then one every two seconds). Logs record device ID, endpoint, status, failure reason and source address, never bodies. Binary values in JSON bodies (public key, attestation certificates) are base64url without padding, the same encoding as the signing headers.
+
+`hsctl`, in the same Go module, is a test client: it enrolls and checks in like the app, with a software key in a file. The integration test drives the API with it through the tunnel. It is built into a separate test image and is not part of the deployed server.
 
 ### 2.7 ntfy
 
@@ -179,14 +181,14 @@ Request bodies are capped at 256 KB. Requests are rate-limited per source addres
 
 Enrollment binds one phone to one server and happens once per server.
 
-1. **Server.** `enroll.sh <device-name>` creates a random 32-byte token, stores only its hash with a 15-minute expiry, and prints a QR code containing:
+1. **Server.** `enroll.sh <device-name>` creates a random 32-byte token, stores only its hash with a 15-minute expiry, and prints the server's fingerprint and a QR code containing:
    `homeshield://enroll?u=https://10.8.0.1:8443&p=<pin>&t=<token>&n=<device-name>`
 2. **Phone, arm.** Ryan opens homeshield and taps "Enroll". The app accepts an enrollment link for the next 5 minutes only. Outside that window, and whenever the app is already enrolled, enrollment links are ignored (T3).
 3. **Phone, scan.** Ryan scans the QR code with the system camera, which opens the link in homeshield. The app needs no camera permission. A manual paste field does the same job.
 4. **Phone, confirm.** The app shows the server address and the pin as a short fingerprint. `enroll.sh` prints the same fingerprint. Ryan compares and confirms.
 5. **Phone, key.** The app generates an EC P-256 key pair in the Android Keystore: StrongBox if available, signing only, non-exportable, usable without user presence (the background worker must sign), with the attestation challenge set to the SHA-256 of the token.
-6. **Phone to server.** `POST /v1/enroll` over TLS pinned to `p`, signed with the new key (section 4), carrying the token, device name, public key and the attestation certificate chain.
-7. **Server.** Checks that the token is known, unexpired and unused (constant-time comparison of hashes), verifies the request signature against the submitted public key, stores the device with a random ID and the attestation chain, marks the token used, and raises a "device enrolled" alert. Returns the device ID, server time and check-in interval.
+6. **Phone to server.** `POST /v1/enroll` over TLS pinned to `p`, signed with the new key (section 4), with the JSON body `{"token", "public_key", "attestation": [...]}`: the token, the public key (DER SubjectPublicKeyInfo) and the attestation certificate chain, leaf first. The device name is not sent; the server uses the name the token was created with.
+7. **Server.** Checks that the token is known, unexpired and unused (it is looked up by its SHA-256, so the token itself is never compared or stored), accepts only an EC P-256 public key, verifies the request signature against the submitted public key, then in one database transaction marks the token used and stores the device with a random ID and the attestation chain, so two requests racing with one token cannot both succeed. A refused attempt does not use the token up. It raises a "device enrolled" alert (from M8). Returns the device ID, server time and check-in interval.
 8. **Phone.** Stores server address, pin and device ID. Schedules check-ins.
 
 The attestation chain is stored and not verified in v1. See "The self-grading limit" in the threat model.
@@ -222,15 +224,19 @@ HS1
 
 **Server checks, in order.** The first failure ends the request with a generic 401.
 
-1. All headers present and well-formed.
+1. All headers present exactly once and well-formed: the device ID is 32 lower-case hex characters, the timestamp is plain digits, the nonce decodes to exactly 16 bytes, and base64url values carry no padding.
 2. Device exists and is not revoked.
 3. Timestamp within 300 seconds of server time.
 4. Signature valid for the stored public key.
-5. Nonce not seen before for this device. Nonces are stored in SQLite until their timestamp window has passed, so a restart does not reopen a replay window.
+5. Nonce not seen before for this device. Nonces are stored in SQLite until their timestamp window has passed, so a restart does not reopen a replay window. The nonce is recorded in the same transaction that stores the report.
+
+Only then is the body parsed as a report. A report that fails validation gets a 400 with a reason, since by then the sender is known to be the enrolled phone.
+
+Enrollment runs the same checks with two differences: there is no device yet, so the key is the one in the body and the device line of the canonical string is empty; and the one-time token takes the place of the nonce record.
 
 A 401 caused by clock skew includes the server time so the app can tell Ryan his clock is wrong. Nothing else is disclosed.
 
-**Shared test vectors.** `testdata/signing-vectors.json` holds fixed inputs with their expected canonical strings, plus signatures made by a published test key. The Go server and the Kotlin client both run them, so the two implementations cannot drift.
+**Shared test vectors.** `testdata/signing-vectors.json` holds fixed inputs with their expected canonical strings, signatures over them, the public key that verifies those signatures, and whether each must be accepted or refused. The Go server and the Kotlin client both run them, so the two implementations cannot drift. ECDSA signatures differ on every run, so a client is checked by building the same canonical strings and reaching the same accept or refuse verdicts, not by reproducing the signatures. The private key that made them was thrown away; no private key is in the repository.
 
 Responses are not signed. Their authenticity rests on the pinned TLS connection.
 
@@ -316,9 +322,10 @@ SQLite, one file, in a volume.
 | `known_risky_apps` | Package, access set, first and last seen, per device | 90 days after last seen |
 | `alerts` | Rule, key, severity, text, created, delivered, resolved | After the retention period |
 | `nonces` | Device, nonce, expiry | After expiry (minutes) |
+| `auth_failures` | Count of refused requests per day, reason and device. The device is left empty when it is unknown, so a stranger cannot fill the table with made-up IDs | After the retention period |
 | `meta` | Schema version | Never |
 
-A purge job runs daily and at start-up. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
+A purge job runs hourly and at start-up. The tables `item_state`, `known_risky_apps` and `alerts` are created in M8, with the alert rules that use them. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
 
 ## 8. Android app
 
@@ -463,7 +470,7 @@ Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A fai
 | Alpine packages inside our images | Installed from the pinned Alpine release's signed repositories, **not** pinned to exact versions: Alpine deletes a package version when it publishes a fix, so an exact pin would break the build on every security update. Each image records the versions it was built with in `/usr/share/homeshield/packages.txt` |
 | GitHub Actions | Pinned by commit SHA; same script checks |
 | Gradle | Version catalog with exact versions, no dynamic versions; wrapper checksum verified |
-| Go | `go.sum`; build with `-mod=readonly` |
+| Go | Modules pinned by hash in `go.sum`; built with `-mod=readonly` after `go mod verify`, in a Go image pinned by digest |
 | Updates | Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions. It does not cover Alpine packages; rebuilding the image picks up their fixes |
 | Secrets | gitleaks in CI on every push; `.env` and keystores gitignored |
 | Release | Tag-triggered workflow only. Builds, signs with the keystore from secrets, verifies with `apksigner`, publishes the APK and its SHA-256 |

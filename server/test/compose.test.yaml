@@ -21,9 +21,11 @@ services:
   # its upstream resolver and its blocklist at fakes served by the "internet"
   # container, so the test needs no internet and knows the answers in advance.
 
-  # Stands in for the API and ntfy, which do not exist yet: listeners inside
-  # the wireguard container's network, on the ports those services will use,
-  # plus one port (9999) and ntfy's internal port (2587) that no rule allows.
+  # Stands in for ntfy, which does not exist yet: listeners inside the
+  # wireguard container's network, on the port ntfy will use (2586), plus one
+  # port (9999) and ntfy's internal port (2587) that no rule allows. They
+  # listen on every address, so they also show what the firewall does for a
+  # service that fails to bind to the tunnel address only.
   services:
     build: ./test
     image: homeshield/test-tools:local
@@ -37,7 +39,7 @@ services:
       - sh
       - -c
       - |
-        for port in 8443 2586 2587 9999; do
+        for port in 2586 2587 9999; do
           ncat -lk -p "$$port" --sh-exec "echo tcp-$$port" &
         done
         ncat -luk -p 9999 --sh-exec "echo udp-9999" &
@@ -89,6 +91,22 @@ services:
     networks:
       clients:
         ipv4_address: 198.18.1.11
+
+  # The API test client, inside the phone's side of the tunnel: it shares
+  # client1's network, so everything it sends goes through WireGuard.
+  hsctl:
+    build:
+      context: ./api
+      target: hsctl
+    image: homeshield/hsctl:local
+    init: true
+    stop_grace_period: 1s
+    network_mode: service:client1
+    depends_on:
+      - client1
+    read_only: true
+    tmpfs:
+      - /state:uid=65534,gid=65534,mode=700
 
   client2:
     <<: *client

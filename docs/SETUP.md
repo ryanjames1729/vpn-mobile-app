@@ -333,12 +333,14 @@ All from `homeshield/server` on the VM.
 | List devices | `scripts/list-peers.sh` |
 | Add a device | `scripts/add-peer.sh NAME --qr-only` |
 | **Phone lost or stolen** | Log in to the VM from any computer that has the SSH key and run `scripts/remove-peer.sh phone`. The phone can no longer connect from that moment |
+| Enrolled phones and their last report | `scripts/admin.sh devices` (empty until the app can enroll, in a later release) |
+| Requests the API refused | `scripts/admin.sh failures` |
 | Update to the newest code | `git pull`, then `docker compose up -d --build`, then `scripts/doctor.sh` |
 | Stop everything | `docker compose down` (keeps keys and settings) |
 
 **After a reboot** the containers start by themselves. Run `scripts/doctor.sh` if in doubt.
 
-**If Oracle reclaims the VM.** Oracle may reclaim free VMs it considers idle, and a quiet VPN server looks idle. You lose the server's keys, AdGuard's settings and its query log; nothing on the phone. Rebuilding is sections 8.2 to 11 again and takes about fifteen minutes; the phone needs the new QR code. Until then the phone has no internet while "Block connections without VPN" is on; turn that off to get by. Converting the Oracle account to Pay As You Go is reported to stop reclamation while free resources stay free, but it attaches real billing to the account. That is your call; this guide does not assume it.
+**If Oracle reclaims the VM.** Oracle may reclaim free VMs it considers idle, and a quiet VPN server looks idle. You lose the server's keys, AdGuard's settings and its query log, and the API's certificate and stored reports; nothing on the phone. Rebuilding is sections 8.2 to 11 again and takes about fifteen minutes; the phone needs the new QR code. Until then the phone has no internet while "Block connections without VPN" is on; turn that off to get by. Converting the Oracle account to Pay As You Go is reported to stop reclamation while free resources stay free, but it attaches real billing to the account. That is your call; this guide does not assume it.
 
 **While it is on Oracle, your traffic leaves from a datacenter address.** Some sites will show CAPTCHAs or refuse to load. That goes away when the server moves home.
 

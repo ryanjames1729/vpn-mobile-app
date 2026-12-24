@@ -1,0 +1,5 @@
+# Nothing outside the Go sources belongs in the build.
+Dockerfile
+.dockerignore
+*.db
+*.db-*

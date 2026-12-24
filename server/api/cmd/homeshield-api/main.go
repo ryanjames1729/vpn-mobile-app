@@ -1,0 +1,217 @@
+// Command homeshield-api is the homeshield server API.
+//
+//	homeshield-api serve          run the HTTPS server
+//	homeshield-api healthcheck    exit 0 if the running server answers
+//	homeshield-api admin ...      administration, directly on the database
+//
+// There is no administrative HTTP API: see docs/ARCHITECTURE.md section 2.6.
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"syscall"
+	"time"
+
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/httpapi"
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/retention"
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/store"
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/tlscert"
+)
+
+type config struct {
+	listen    string        // host:port; the host must be an IP address
+	dataDir   string        // holds the database
+	tlsDir    string        // holds the certificate and its key
+	interval  time.Duration // check-in interval told to the phone
+	retention time.Duration
+}
+
+func (c config) dbPath() string { return filepath.Join(c.dataDir, "homeshield.db") }
+
+// url is the address the phone uses, as written into enrollment links.
+func (c config) url() string { return "https://" + c.listen }
+
+func loadConfig() (config, error) {
+	c := config{
+		listen:  envOr("HS_API_LISTEN", "10.8.0.1:8443"),
+		dataDir: envOr("HS_API_DATA_DIR", "/data"),
+		tlsDir:  envOr("HS_API_TLS_DIR", "/tls"),
+	}
+	host, _, err := net.SplitHostPort(c.listen)
+	if err != nil || net.ParseIP(host) == nil {
+		return c, fmt.Errorf("HS_API_LISTEN must be an IP address and port, got %q", c.listen)
+	}
+	seconds, err := envInt("HS_CHECKIN_INTERVAL_SECONDS", 3600, 60, 86400)
+	if err != nil {
+		return c, err
+	}
+	days, err := envInt("HS_RETENTION_DAYS", 90, 1, 3650)
+	if err != nil {
+		return c, err
+	}
+	c.interval = time.Duration(seconds) * time.Second
+	c.retention = time.Duration(days) * 24 * time.Hour
+	return c, nil
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(name string, fallback, low, high int) (int, error) {
+	raw := os.Getenv(name)
+	if raw == "" {
+		return fallback, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < low || v > high {
+		return 0, fmt.Errorf("%s must be a whole number from %d to %d, got %q", name, low, high, raw)
+	}
+	return v, nil
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		usage()
+	}
+	cfg, err := loadConfig()
+	if err != nil {
+		fatal(err)
+	}
+	switch os.Args[1] {
+	case "serve":
+		err = serve(cfg)
+	case "healthcheck":
+		err = healthcheck(cfg)
+	case "admin":
+		err = admin(cfg, os.Args[2:], os.Stdout)
+	default:
+		usage()
+	}
+	if err != nil {
+		fatal(err)
+	}
+}
+
+func usage() {
+	fmt.Fprintln(os.Stderr, "usage: homeshield-api serve | healthcheck | admin <command>")
+	fmt.Fprintln(os.Stderr, adminUsage)
+	os.Exit(2)
+}
+
+func fatal(err error) {
+	fmt.Fprintln(os.Stderr, "homeshield-api:", err)
+	os.Exit(1)
+}
+
+func serve(cfg config) error {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	host, _, _ := net.SplitHostPort(cfg.listen)
+	created, err := tlscert.Ensure(cfg.tlsDir, net.ParseIP(host), time.Now())
+	if err != nil {
+		return err
+	}
+	cert, err := tlscert.Load(cfg.tlsDir)
+	if err != nil {
+		return fmt.Errorf("load certificate: %w", err)
+	}
+	pin, err := tlscert.PinOfFile(cfg.tlsDir)
+	if err != nil {
+		return err
+	}
+	fingerprint, _ := tlscert.Fingerprint(pin)
+	if created {
+		logger.Info("created the server certificate", "fingerprint", fingerprint)
+	}
+
+	db, err := store.Open(ctx, cfg.dbPath())
+	if err != nil {
+		return fmt.Errorf("open database: %w", err)
+	}
+	defer db.Close()
+
+	// Hourly, and once at start. Everything it deletes is past its period.
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	go retention.Run(ctx, db, cfg.retention, time.Now, ticker.C, logger)
+
+	server := &http.Server{
+		Addr: cfg.listen,
+		Handler: httpapi.New(httpapi.Config{
+			Store:    db,
+			Now:      time.Now,
+			Interval: cfg.interval,
+			// One phone checks in hourly. This allows bursts of retries and
+			// little else.
+			Limiter: httpapi.NewRateLimiter(0.5, 30),
+			Log:     logger,
+		}),
+		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      15 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		MaxHeaderBytes:    16 * 1024,
+		// Failed handshakes (a scan, a client without the pin) are noise.
+		ErrorLog: log.New(io.Discard, "", 0),
+	}
+
+	failed := make(chan error, 1)
+	go func() { failed <- server.ListenAndServeTLS("", "") }()
+	logger.Info("listening", "address", cfg.listen, "fingerprint", fingerprint,
+		"interval_seconds", int(cfg.interval/time.Second), "retention_days", int(cfg.retention/(24*time.Hour)))
+
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := server.Shutdown(shutdown); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	logger.Info("stopped")
+	return nil
+}
+
+// healthcheck asks the running server for /healthz, accepting only this
+// server's own certificate.
+func healthcheck(cfg config) error {
+	pin, err := tlscert.PinOfFile(cfg.tlsDir)
+	if err != nil {
+		return err
+	}
+	tlsConfig, err := tlscert.ClientConfig(pin)
+	if err != nil {
+		return err
+	}
+	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{TLSClientConfig: tlsConfig}}
+	resp, err := client.Get(cfg.url() + "/healthz")
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("healthz answered %d", resp.StatusCode)
+	}
+	return nil
+}
