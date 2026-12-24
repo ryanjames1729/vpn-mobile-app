@@ -18,6 +18,16 @@ class InstallSourceTest {
     }
 
     @Test
+    fun `adb installs on Android 17 are recognised by the shell initiator`() {
+        // What the Pixel reported for homeshield itself: no installer, shell as initiator, source OTHER.
+        assertEquals(InstallSource.ADB, classifyInstallSource(null, PACKAGE_SOURCE_OTHER, false, ADB_SHELL))
+        // The initiator does not outrank an installer of record, and never relabels a system app.
+        assertEquals(InstallSource.PLAY, classifyInstallSource(PLAY_STORE, PACKAGE_SOURCE_STORE, false, ADB_SHELL))
+        assertEquals(InstallSource.PREINSTALLED, classifyInstallSource(null, PACKAGE_SOURCE_UNSPECIFIED, true, ADB_SHELL))
+        assertEquals(InstallSource.UNKNOWN, classifyInstallSource(null, PACKAGE_SOURCE_OTHER, false, "com.some.app"))
+    }
+
+    @Test
     fun `the system package installer means a local file`() {
         assertEquals(
             InstallSource.LOCAL_FILE,

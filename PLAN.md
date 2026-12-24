@@ -77,7 +77,17 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Checked 2026-12-24:** the Release workflow with the real key. Release `v0.0.1` was published with the APK and its checksum, and the workflow's signature check matched the fingerprint recorded in `android/signing-cert.sha256` (the workflow half of acceptance check 13).
 
-**Not checked yet:** `adb install` under Advanced Protection (acceptance check 6), and what the probes report on the Pixel. An emulator's answers are not the phone's.
+**Checked 2026-12-24 on the Pixel 8 Pro (Android 17, patch 2026-12-05):** `adb install` of `v0.0.1` printed Success, the app opened, and all 14 probes finished with no error. The full answers are in VERIFICATION.md under "Device probe results". Short version: Advanced Protection state is readable, the app sees every installed package, other apps' special access is readable without refusal, and StrongBox key generation with attestation works.
+
+**The install was done with Advanced Protection off** (the probe read `enabled=false`). So acceptance check 6, `adb install` with Advanced Protection **on**, is still open.
+
+**Not checked yet:**
+- `adb install` and `adb install -r` with Advanced Protection on.
+- Whether the app's lists agree with Settings (device admins, accessibility services, notification access, special access). The counts are in; the comparison is Ryan's.
+- Background job cadence over a day.
+- The three probes that need the tunnel (reach `10.8.0.1`, Private DNS under the tunnel, the kill-switch setting). These move to M6.
+
+**Fixed after the first device run (needs release `v0.0.2`):** the shared report included the phone's own Wi-Fi address inside one error message, which SETUP.md said it would not; that message is now reduced to the kind of failure. An `adb` install was labelled "unknown" because Android 17 records the shell as initiator, not installer; it is now labelled as an `adb` install.
 
 **Added beyond the planned files:** `scripts/version-code.sh`, `scripts/verify-gradle-wrapper.sh`, `scripts/verify-apk-signature.sh`, `scripts/emulator-smoke-test.sh` and `.github/workflows/android-smoke.yml`. Two secrets are needed, not four.
 
@@ -216,6 +226,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 - Three result states per item: pass, fail, and "cannot verify, check manually" with the Settings path. An item the app cannot read is never shown as a pass.
 - Private DNS is judged for this setup: a provider hostname is a warning, because it bypasses AdGuard.
+- From M3's device run: `private_dns_mode` reads as empty when the setting was never changed, so empty means the default (Automatic). `package_verifier_user_consent` is readable and read `1`; it can back a "Play Protect scanning: on" hint, labelled as a hint. The lock strength came back as one of four buckets, as expected. The kill-switch setting did not refuse the read but was empty with no VPN set up; confirm it in M6 before relying on it.
 
 **Verify:** unit tests for scoring and each check against fakes. On the Pixel: acceptance check 7 for USB debugging, Private DNS and VPN.
 
@@ -231,6 +242,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Files:** `android/app/src/main/.../audit/` (inventory, high-risk access detectors, install source, snapshot diff), `.../ui/AuditScreen.kt`, `.../work/AuditWorker.kt`, unit tests.
 
 - Where M3 showed real grant state is readable, show "has access". Where it is not, show "requests access" and say so.
+- From M3's device run: reading other apps' access modes was not refused. An app counts as having access when its mode is "allowed", or when its mode is "default" and Android reports the permission as granted (most preinstalled apps are in the second group, and the M3 list missed them). Confirm against Settings before trusting this rule.
+- From M3's device run: one app on the phone was installed by Chrome, which the M3 build files under "other store" and does not name. The audit must name every app that is not from Play or the system image, with its installer.
 - New-app detection: snapshot diff on a periodic job, plus a live receiver while the app is open. A new app raises a local notification immediately.
 
 **Verify:** unit tests for the diff and classification logic. On the Pixel: acceptance check 8, and the local half of check 9.

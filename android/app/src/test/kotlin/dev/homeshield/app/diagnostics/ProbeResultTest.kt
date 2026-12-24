@@ -39,6 +39,24 @@ class ProbeResultTest {
     }
 
     @Test
+    fun `a failed connection is described without any address`() {
+        // The message Android produced on a Pixel 8 Pro, with documentation addresses substituted.
+        val timeout = java.net.SocketTimeoutException(
+            "failed to connect to /10.8.0.1 (port 53) from /192.0.2.44 (port 39652) after 3000ms",
+        )
+        assertEquals("SocketTimeoutException: timed out", describeConnectFailure(timeout))
+        assertEquals(
+            "ConnectException: ECONNREFUSED",
+            describeConnectFailure(java.net.ConnectException("failed to connect to /10.8.0.1 (port 53) from /192.0.2.44: connect failed: ECONNREFUSED (Connection refused)")),
+        )
+        assertEquals(
+            "SocketException: EPERM",
+            describeConnectFailure(java.net.SocketException("connect failed: EPERM (Operation not permitted)")),
+        )
+        assertEquals("IllegalStateException", describeConnectFailure(IllegalStateException("from /192.0.2.44")))
+    }
+
+    @Test
     fun `attempt reports value, null and refusal distinctly`() {
         assertEquals("1", attempt { 1 })
         assertEquals("null", attempt { null })

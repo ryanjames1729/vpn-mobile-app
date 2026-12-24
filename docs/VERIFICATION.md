@@ -184,3 +184,29 @@ These are the untested items, turned into a Diagnostics screen in the first APK 
 9. Does StrongBox key generation with an attestation challenge succeed, and how long is the chain?
 10. What does `getInstallSourceInfo` return for adb-installed, Play-installed and file-installed apps?
 11. How often does a 1-hour periodic WorkManager job actually run over 24 hours?
+
+## Device probe results
+
+From the Diagnostics screen of release `v0.0.1` on the owner's Pixel 8 Pro: Android 17 (SDK 37.2), security patch 2026-12-05, release-keys build. Run on 2026-12-24 with developer options and USB debugging off, on Wi-Fi, no VPN, **Advanced Protection off**.
+
+| # | Question | Answer | Status |
+|---|---|---|---|
+| 1 | `adb install` with Advanced Protection on; `-r` update | `adb install` works with Advanced Protection **off**. Not yet tried with it on | **Open** |
+| 2 | Is `QUERY_ADVANCED_PROTECTION_MODE` granted to a sideloaded app | Granted. The API returned `false`; whether it returns `true` when the mode is on is seen when item 1 is tried | Answered in part |
+| 3 | Does `getActiveAdmins()` list other apps' admins | Returned none. Needs the owner's look at Settings to tell "none active" from "hidden" | **Open** |
+| 4 | Does `getEnabledAccessibilityServiceList` list other apps' services | Returned none, and the `enabled_accessibility_services` setting was empty too. Same caveat as item 3 | **Open** |
+| 5 | Can AppOps modes of other apps be read | Yes: no call was refused across 111 app and access pairs. Modes came back as a mix of allowed, errored (switched off) and default. "Default" means "decided by the permission grant", so access = allowed, or default with the granted flag. Accuracy against Settings not yet compared | Answered; accuracy open |
+| 6 | Which settings keys are readable | Readable: `development_settings_enabled`, `adb_enabled`, `adb_wifi_enabled`, `private_dns_mode`, `private_dns_specifier`, `package_verifier_user_consent`, `enabled_accessibility_services`, `enabled_notification_listeners`. `always_on_vpn_lockdown` was not refused but was empty with no VPN configured. `always_on_vpn_app` is refused, as predicted | Answered, except the lockdown key (M6) |
+| 7 | `LinkProperties` Private DNS with the tunnel up | Needs the tunnel | M6 |
+| 8 | Reach `10.8.0.1` without the Local Network permission | Needs the tunnel. The permission is not granted, which is the condition the test needs | M6 |
+| 9 | StrongBox key with attestation challenge | Works: StrongBox-backed, 282 ms to generate, attestation chain of 5 certificates, sign and verify succeed | Answered |
+| 10 | `getInstallSourceInfo` for each kind of install | Play: installer `com.android.vending` (136 apps). Preinstalled: no installer (282). `adb`: installer empty, initiating package `com.android.shell`, package source "other". One app has installer `com.android.chrome`. A file-manager install has not been seen | Answered, except file installs |
+| 11 | How often an hourly background job runs | One run recorded so far | Open (needs a day) |
+
+Also seen:
+
+- `QUERY_ALL_PACKAGES` gives a sideloaded app the full list: 420 packages, 69 of them user apps.
+- Notification access: 6 apps, the same count from the API and from the settings key.
+- Lock screen: secure, strength bucket "medium".
+- Root indicators: none, as expected on a stock phone.
+- `private_dns_mode` reads as empty when the setting has never been changed.

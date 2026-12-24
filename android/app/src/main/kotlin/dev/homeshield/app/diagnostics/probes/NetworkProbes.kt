@@ -7,7 +7,7 @@ import android.net.NetworkCapabilities
 import dev.homeshield.app.diagnostics.Probe
 import dev.homeshield.app.diagnostics.ProbeResult
 import dev.homeshield.app.diagnostics.ProbeStatus
-import dev.homeshield.app.diagnostics.describe
+import dev.homeshield.app.diagnostics.describeConnectFailure
 import java.net.InetSocketAddress
 import java.net.Socket
 
@@ -87,7 +87,7 @@ class TunnelReachProbe : Probe {
             e
         }
         facts["elapsed_ms"] = ((System.nanoTime() - started) / 1_000_000).toString()
-        facts["result"] = failure?.let(::describe) ?: "connected"
+        facts["result"] = failure?.let(::describeConnectFailure) ?: "connected"
 
         val message = failure?.message.orEmpty()
         return when {

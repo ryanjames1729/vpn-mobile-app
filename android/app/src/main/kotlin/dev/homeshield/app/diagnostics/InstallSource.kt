@@ -18,11 +18,20 @@ enum class InstallSource {
  *
  * The order of the checks matters: the installer of record is the strongest
  * signal, then the declared package source, then whether it is a system app.
+ *
+ * An `adb install` on Android 17 leaves no installer of record; the shell
+ * shows up only as the [initiator] (seen on a Pixel 8 Pro, 2026-12-24).
  */
-fun classifyInstallSource(installer: String?, packageSource: Int, isSystemApp: Boolean): InstallSource =
+fun classifyInstallSource(
+    installer: String?,
+    packageSource: Int,
+    isSystemApp: Boolean,
+    initiator: String? = null,
+): InstallSource =
     when {
         installer == PLAY_STORE -> InstallSource.PLAY
         installer == ADB_SHELL -> InstallSource.ADB
+        installer == null && initiator == ADB_SHELL && !isSystemApp -> InstallSource.ADB
         installer in FILE_INSTALLERS -> InstallSource.LOCAL_FILE
         packageSource == PACKAGE_SOURCE_LOCAL_FILE || packageSource == PACKAGE_SOURCE_DOWNLOADED_FILE ->
             InstallSource.LOCAL_FILE

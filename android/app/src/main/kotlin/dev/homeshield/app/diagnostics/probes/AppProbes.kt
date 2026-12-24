@@ -41,7 +41,7 @@ class PackagesProbe : Probe {
             try {
                 val info = pm.getInstallSourceInfo(pkg.packageName)
                 val installer = info.installingPackageName
-                val source = classifyInstallSource(installer, info.packageSource, pkg.isSystem())
+                val source = classifyInstallSource(installer, info.packageSource, pkg.isSystem(), info.initiatingPackageName)
                 bySource.merge(source.name, 1, Int::plus)
                 byInstaller.merge(installer ?: "(none)", 1, Int::plus)
                 if (source.isSideloaded()) {

@@ -43,6 +43,24 @@ fun describe(t: Throwable): String {
     return if (message.isNullOrBlank()) t.javaClass.simpleName else "${t.javaClass.simpleName}: $message"
 }
 
+/**
+ * Describes a failed connection without its message. Android puts the phone's
+ * own network address in that message, and the shared report must not carry it.
+ */
+fun describeConnectFailure(t: Throwable): String {
+    val message = t.message.orEmpty()
+    val reason = when {
+        "EPERM" in message -> "EPERM"
+        "EACCES" in message -> "EACCES"
+        "ECONNREFUSED" in message -> "ECONNREFUSED"
+        "ENETUNREACH" in message -> "ENETUNREACH"
+        "EHOSTUNREACH" in message -> "EHOSTUNREACH"
+        "ETIMEDOUT" in message || "timed out" in message || Regex("after \\d+ms").containsMatchIn(message) -> "timed out"
+        else -> null
+    }
+    return if (reason == null) t.javaClass.simpleName else "${t.javaClass.simpleName}: $reason"
+}
+
 /** Evaluates [read] and reports the value, "null", or the refusal. */
 fun attempt(read: () -> Any?): String =
     try {

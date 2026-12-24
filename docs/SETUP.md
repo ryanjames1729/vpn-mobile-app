@@ -110,15 +110,15 @@ To update later, repeat steps 2 to 5 with the new APK and `adb install -r`.
 The first build has one screen. It checks what Android lets a normal app see on your phone, which decides how the posture and app audit screens get built.
 
 1. Open **homeshield** and tap **Run checks**.
-2. Tap **Share** and send the result to Claude. It contains setting states and counts only. App names appear on screen under "On this phone only" and are never included in what is shared.
-3. For these cards, compare "On this phone only" with what Settings shows, and report "matches" or what differs:
+2. Tap **Share** and send the result to Claude. It contains setting states and counts only. App names appear on screen under "On this phone only" and are never included in what is shared. (Release `v0.0.1` also put the phone's own Wi-Fi address in one error line; later releases do not.)
+3. Check four results against Android's own Settings. The results are the boxes in the list inside the homeshield app, not anything in Settings. A box shows an "On this phone only" list only when it has something to list. The quickest way to find each Settings page is the search box at the top of Settings.
 
-| Card | Compare with |
-|---|---|
-| Active device admins | Settings, Security and privacy, More security and privacy, Device admin apps |
-| Enabled accessibility services | Settings, Accessibility (services switched on) |
-| Notification listeners | Settings, Notifications, Notification read, reply and control |
-| Special access held by other apps | Settings, Apps, Special app access: Display over other apps, Usage access, All files access, Install unknown apps |
+| Result box in homeshield | Settings page to search for | What to report |
+|---|---|---|
+| Active device admins | "Device admin apps" | Is anything switched on there? |
+| Enabled accessibility services | "Accessibility" | Is any downloaded app or service switched on? |
+| Notification listeners | "Notification read, reply and control" | How many apps are allowed? Does the list in homeshield name the same ones? |
+| Special access held by other apps | "Special app access", then Display over other apps, Usage access, All files access, Install unknown apps | For each: is every app that homeshield lists shown as allowed, and is any app you installed yourself allowed in Settings but missing from homeshield? Preinstalled Google apps missing from homeshield's list are expected in `v0.0.1` |
 
 4. Leave the app installed. After about a day, open it, run the checks again, and share once more. The "Background job cadence" card will then show how often Android really runs hourly background work.
 5. The "Reach the server through the tunnel" card will say it could not be tested. That is expected until the server exists (milestone M6); run it again then.
