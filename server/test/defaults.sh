@@ -94,6 +94,7 @@ check "the upstream in use is the encrypted default" \
   docker compose exec -T adguard grep -q 'https://dns.quad9.net/dns-query' /opt/adguardhome/conf/AdGuardHome.yaml
 
 if [[ -n "$offline" ]]; then
+  check "doctor.sh finds no problems (local checks)" scripts/doctor.sh --local
   echo "== internet checks skipped (--offline)"
 else
   echo "== real DNS through the encrypted upstream"
@@ -107,6 +108,19 @@ else
   check "the blocklist was downloaded" \
     docker compose exec -T adguard sh -c 'test "$(wc -l </opt/adguardhome/work/data/filters/1.txt)" -gt 1000'
 fi
+
+if [[ -z "$offline" ]]; then
+  check "doctor.sh finds no problems" scripts/doctor.sh
+fi
+
+echo "== doctor.sh notices when something is wrong"
+docker compose stop --timeout 2 adguard >/dev/null 2>&1
+if scripts/doctor.sh --local >/dev/null 2>&1; then bad "doctor.sh reports a stopped AdGuard"; else ok "doctor.sh reports a stopped AdGuard"; fi
+docker compose start adguard >/dev/null 2>&1
+docker compose exec -T wireguard nft delete table inet homeshield
+# Either doctor.sh sees the missing rules, or the container has already
+# noticed and is restarting; both must count as a problem.
+if scripts/doctor.sh --local >/dev/null 2>&1; then bad "doctor.sh reports a deleted firewall"; else ok "doctor.sh reports a deleted firewall"; fi
 
 echo
 echo "$passed passed, $failed failed"

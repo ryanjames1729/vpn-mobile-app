@@ -9,8 +9,16 @@
 # WireGuard's UDP port.
 name: homeshield
 
+# Container logs are kept small: three files of 10 MB per service.
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
 services:
   wireguard:
+    logging: *logging
     build: ./wireguard
     image: homeshield/wireguard:local
     restart: unless-stopped
@@ -57,6 +65,7 @@ services:
 
   # Writes AdGuard Home's first configuration, then exits. No network.
   adguard-seed:
+    logging: *logging
     build: ./adguard
     image: homeshield/adguard-seed:local
     restart: "no"
@@ -81,6 +90,7 @@ services:
   # DNS for tunnel clients, with blocklists. Listens on 10.8.0.1 only: port 53
   # for DNS, port 3000 for its admin page. No published ports.
   adguard:
+    logging: *logging
     image: adguard/adguardhome:v1.0.3@sha256:3b4649c9b1488ba0f4aca57c9a054bf70af1d712d34accd061c7d6fb7e450eb5
     restart: unless-stopped
     network_mode: service:wireguard

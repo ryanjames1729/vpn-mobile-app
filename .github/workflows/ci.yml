@@ -89,15 +89,20 @@ jobs:
         run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release-unsigned.apk
 
   server:
-    name: Server tunnel and firewall (${{ matrix.mode }} WireGuard)
-    runs-on: ubuntu-24.04
+    name: Server tunnel and firewall (${{ matrix.mode }} WireGuard, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         # kernel: what the Oracle VM uses. userspace: the fallback for a host
         # whose kernel has no WireGuard, which the MacBook's Docker VM may be.
-        mode: [kernel, userspace]
+        # arm64: the architecture of both the Oracle VM and the MacBook.
+        include:
+          - { mode: kernel, arch: x86, runner: ubuntu-24.04 }
+          - { mode: userspace, arch: x86, runner: ubuntu-24.04 }
+          - { mode: kernel, arch: arm64, runner: ubuntu-24.04-arm }
+          - { mode: userspace, arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -113,9 +118,15 @@ jobs:
         run: server/test/integration.sh "$HS_TEST_MODE"
 
   server-defaults:
-    name: Server starts with default settings and real DNS
-    runs-on: ubuntu-24.04
+    name: Server starts with default settings and real DNS (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

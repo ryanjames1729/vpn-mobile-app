@@ -1,8 +1,15 @@
 # Setup
 
-This guide grows with each milestone. It currently covers the Android app: creating the signing key, making a release, installing it, and running Diagnostics. The server sections arrive with milestones M6 and M12.
+This guide grows with each milestone. It has two parts so far:
 
-Commands are for macOS. Windows equivalents are given where they differ.
+- **Part A, the Android app** (sections 1 to 7): the signing key, making a release, installing it, running Diagnostics.
+- **Part B, the server on Oracle Cloud** (sections 8 to 13): the interim server, connecting the phone, and checking it. The MacBook section arrives with milestone M12.
+
+The two parts do not depend on each other; do them in either order.
+
+Commands for your own computer are for macOS. Windows equivalents are given where they differ.
+
+# Part A: the Android app
 
 ## 1. What you need on your computer
 
@@ -116,3 +123,245 @@ The first build has one screen. It checks what Android lets a normal app see on 
 2. The shared Diagnostics result.
 3. "Matches" or the differences for the four cards in the table above.
 4. A day later, the second Diagnostics result.
+
+# Part B: the server on Oracle Cloud (interim)
+
+This puts the server on a free Oracle Cloud VM until the MacBook is ready. It is staging: when the server moves home, the VM and its disk are deleted and everything is set up fresh (SCOPE.md, "Interim cloud host: rules").
+
+**What has and has not been tested.** The server stack is tested automatically on every change, on x86 and on arm64 (the VM's architecture): the firewall, the tunnel, DNS filtering, and a start from a fresh copy with `init.sh`. What nobody has tested is the Oracle side: I cannot reach Oracle's console or a real VM. Steps marked **(from Oracle's documentation, not tested here)** may differ in detail from what you see. If one does, stop and tell me what the screen shows.
+
+Allow about an hour. You need a credit card (Oracle uses it to check identity; the resources used here are free) and, for section 12, a second way onto the internet that is not through the tunnel, such as a laptop on home Wi-Fi.
+
+## 8. Create the VM
+
+### 8.1 An SSH key for the server
+
+On your own computer:
+
+```bash
+ssh-keygen -t ed25519 -f ~/.ssh/homeshield-oracle -C homeshield-oracle
+```
+
+Give it a passphrase. This makes two files; `homeshield-oracle.pub` is the public half that Oracle gets.
+
+### 8.2 Account and VM (from Oracle's documentation, not tested here)
+
+1. Sign up at oracle.com/cloud/free. Choose the **home region** nearest you. It cannot be changed later, and free ARM capacity varies by region.
+2. In the console: **Compute**, **Instances**, **Create instance**.
+3. Name: `homeshield`.
+4. **Image**: Canonical Ubuntu 24.04.
+5. **Shape**: Ampere, `VM.Standard.A1.Flex`, with **1 OCPU and 6 GB memory**. The free allowance is 2 OCPU and 12 GB in total; this uses half and is far more than the stack needs.
+6. **Networking**: create a new virtual cloud network and public subnet, and assign a public IPv4 address.
+7. **SSH keys**: paste the contents of `~/.ssh/homeshield-oracle.pub`.
+8. Leave the boot volume at its default size. Create.
+
+If it says **out of capacity**, try another availability domain in the same form, or try again later; this is common for free ARM VMs. If signup or capacity keeps failing, any small arm64 or x86 Ubuntu 24.04 VPS works with sections 9 onward unchanged.
+
+Write down the VM's **public IP address**.
+
+While you are in the console, find and write down two things for the record at the end of this part: the monthly **outbound data allowance** shown for your account, and what Oracle says about **reclaiming idle Always Free instances**.
+
+### 8.3 Open the WireGuard port in Oracle's network (from Oracle's documentation, not tested here)
+
+1. **Networking**, **Virtual cloud networks**, your network, **Security Lists**, the default security list.
+2. **Add Ingress Rules**: source CIDR `0.0.0.0/0`, IP protocol **UDP**, destination port range `51820`.
+
+Leave the existing SSH rule (TCP 22). Add nothing else: everything other than WireGuard is reached through the tunnel.
+
+## 9. Prepare the VM
+
+Log in from your computer:
+
+```bash
+ssh -i ~/.ssh/homeshield-oracle ubuntu@YOUR_VM_IP
+```
+
+Everything in sections 9 and 10 is typed on the VM.
+
+Update it:
+
+```bash
+sudo apt-get update && sudo apt-get -y upgrade
+```
+
+Install Docker from Docker's own package repository:
+
+```bash
+sudo apt-get install -y ca-certificates curl git
+```
+
+```bash
+sudo install -m 0755 -d /etc/apt/keyrings
+```
+
+```bash
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+```
+
+```bash
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | sudo tee /etc/apt/sources.list.d/docker.list
+```
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+Let your user run Docker without `sudo`. (Anyone who can run Docker controls the whole machine; on this VM that is only you.)
+
+```bash
+sudo usermod -aG docker ubuntu
+```
+
+Load the kernel's WireGuard now and at every boot:
+
+```bash
+sudo modprobe wireguard && echo wireguard | sudo tee /etc/modules-load.d/wireguard.conf
+```
+
+Check that SSH accepts keys only. This should print `passwordauthentication no`:
+
+```bash
+sudo sshd -T | grep -i '^passwordauthentication'
+```
+
+Log out, then log in again with the `ssh` command above, so the Docker group takes effect:
+
+```bash
+exit
+```
+
+**Do not enable `ufw`.** Oracle's Ubuntu image manages its firewall with `iptables` rules of its own, and `ufw` conflicts with them.
+
+## 10. Start the server
+
+Get the code:
+
+```bash
+git clone https://github.com/ryanjames1729/vpn-mobile-app.git homeshield
+```
+
+```bash
+cd homeshield/server
+```
+
+Create the settings file, giving it the VM's public IP address. This also generates the AdGuard Home admin password:
+
+```bash
+scripts/init.sh YOUR_VM_IP
+```
+
+Build and start. The first time takes a few minutes:
+
+```bash
+docker compose up -d --build
+```
+
+Check it:
+
+```bash
+scripts/doctor.sh
+```
+
+Every line should start with `ok`, and it should end with `No problems found`. A `note` line saying there are no peers yet is expected. If WireGuard is reported as running in userspace, the `modprobe` step above was missed; run it, then `docker compose restart wireguard`.
+
+(SCOPE.md's acceptance check 1 says "copy `.env.example` to `.env`". `init.sh` now does that for you and adds the generated password.)
+
+## 11. Connect the phone
+
+### 11.1 Make the phone's configuration
+
+On the VM, make your terminal window large, then:
+
+```bash
+scripts/add-peer.sh phone --qr-only
+```
+
+A QR code appears. **Anyone who photographs it can connect as your phone**, so do not screenshot it, and clear the terminal afterwards (`clear`). The private key inside it is shown this once and is not kept on the server. If the code is too big for the window, zoom the terminal out and run `scripts/remove-peer.sh phone`, then the command above again.
+
+### 11.2 On the Pixel
+
+1. Install **WireGuard** from the Play Store (publisher: WireGuard Development Team).
+2. Open it, tap **+**, **Scan from QR code**, scan, and name the tunnel `homeshield`.
+3. Switch the tunnel on and accept Android's VPN prompt.
+4. Settings, Network and internet, VPN, the gear next to WireGuard: turn on **Always-on VPN** and **Block connections without VPN**.
+5. Settings, Network and internet, **Private DNS**: choose **Automatic** or **Off**. Do not enter a provider hostname; that would send DNS past AdGuard Home.
+6. In Chrome: Settings, Privacy and security, **Use secure DNS**: either off, or "Use your current service provider". Choosing a named provider there also sends Chrome's DNS past AdGuard Home.
+
+### 11.3 AdGuard Home's admin page
+
+On the phone, with the tunnel on, open `http://10.8.0.1:3000`. The user is `owner`. To see the password, on the VM:
+
+```bash
+grep HS_ADGUARD_PASSWORD .env
+```
+
+Save it in your password manager and clear the terminal. The page is plain `http` on purpose: it is reachable only inside the encrypted tunnel (ARCHITECTURE.md 2.8).
+
+## 12. Check it (acceptance checks 1 to 4)
+
+| # | Check | How | Expected |
+|---|---|---|---|
+| 1 | Every container healthy | On the VM: `scripts/doctor.sh` | `No problems found` |
+| 2 | The phone connects | On the VM: `scripts/list-peers.sh`. On the phone: open a web page | `phone` shows a recent "last handshake"; the page loads |
+| 3a | Lookups are logged | AdGuard Home admin page, **Query Log** | The sites you just opened appear, from client `10.8.0.2` |
+| 3b | Ads are blocked | On the phone, open `doubleclick.net` | It fails to load, and the Query Log shows it as blocked |
+| 4a | Only WireGuard and SSH face the internet | From a computer that is **not** on the tunnel: `nmap -Pn -p- YOUR_VM_IP` (install with `brew install nmap`; it takes a few minutes) | Only `22/tcp` is open |
+| 4b | DNS is closed from outside | Same computer: `dig +time=3 +tries=1 @YOUR_VM_IP example.com` | Times out |
+| 4c | The admin page is closed from outside | Same computer: `curl -m 5 http://YOUR_VM_IP:3000` | Fails or times out |
+| 4d | The kill switch holds | On the phone, switch the tunnel off inside the WireGuard app, then open a web page | The page does not load; switch the tunnel back on |
+
+The API and ntfy (ports 8443 and 2586) do not exist yet. Check 4a already shows nothing answers there; the "requests to the API and ntfy fail" half of check 4 is repeated when they are added.
+
+Two more things to try, both open questions from the build:
+
+- **Is DNS slow to start?** Right after the tunnel connects, open a page. If the first page takes several seconds while later ones are quick, tell me. (With Private DNS on Automatic, Android first tries encrypted DNS on a port the server does not answer.)
+- **Diagnostics again.** In the homeshield app, run the checks once more: the "Reach the server through the tunnel" card should now pass.
+
+## 13. Looking after the server
+
+All from `homeshield/server` on the VM.
+
+| Task | Command |
+|---|---|
+| Health check | `scripts/doctor.sh` |
+| List devices | `scripts/list-peers.sh` |
+| Add a device | `scripts/add-peer.sh NAME --qr-only` |
+| **Phone lost or stolen** | Log in to the VM from any computer that has the SSH key and run `scripts/remove-peer.sh phone`. The phone can no longer connect from that moment |
+| Update to the newest code | `git pull`, then `docker compose up -d --build`, then `scripts/doctor.sh` |
+| Stop everything | `docker compose down` (keeps keys and settings) |
+
+**After a reboot** the containers start by themselves. Run `scripts/doctor.sh` if in doubt.
+
+**If Oracle reclaims the VM.** Oracle may reclaim free VMs it considers idle, and a quiet VPN server looks idle. You lose the server's keys, AdGuard's settings and its query log; nothing on the phone. Rebuilding is sections 8.2 to 11 again and takes about fifteen minutes; the phone needs the new QR code. Until then the phone has no internet while "Block connections without VPN" is on; turn that off to get by. Converting the Oracle account to Pay As You Go is reported to stop reclamation while free resources stay free, but it attaches real billing to the account. That is your call; this guide does not assume it.
+
+**While it is on Oracle, your traffic leaves from a datacenter address.** Some sites will show CAPTCHAs or refuse to load. That goes away when the server moves home.
+
+### If the phone does not connect
+
+Work down this list and stop at the first one that fails.
+
+1. `scripts/doctor.sh` on the VM. Fix anything it reports first.
+2. The address in the phone's tunnel (WireGuard app, tap the tunnel, "Endpoint") is the VM's public IP and port 51820.
+3. Is anything arriving? On the VM run the command below, then switch the tunnel off and on. Lines should appear. Stop it with Ctrl+C.
+
+```bash
+sudo tcpdump -ni any udp port 51820
+```
+
+4. **No lines:** the packets are not reaching the VM. Recheck the ingress rule in section 8.3, and that it is on the security list your VM's subnet uses.
+5. **Lines appear, but `scripts/list-peers.sh` still shows "never":** the VM's own firewall is the likely cause. Docker normally opens published ports itself and I expect it to here, but I could not test it on Oracle's image. Send me the output of the two commands below before changing anything.
+
+```bash
+sudo iptables -S | head -n 40
+```
+
+```bash
+sudo iptables -t nat -S | grep -n 51820
+```
+
+## What to report back for M6
+
+1. The result of each row in the section 12 table, and the two extra questions under it.
+2. The outbound data allowance and the idle-instance wording from the Oracle console (section 8.2).
+3. Anything in the Oracle steps (8.2, 8.3) that did not match what you saw.
+4. The full `scripts/doctor.sh` output. It contains no secrets.
