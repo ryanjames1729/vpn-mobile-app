@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"regexp"
 	"text/tabwriter"
 	"time"
@@ -25,6 +26,10 @@ const adminUsage = `admin commands:
 
 // tokenTTL is how long an enrollment link stays usable.
 const tokenTTL = 15 * time.Minute
+
+// warnings is where notes that are not part of a command's output go, so
+// that a script reading the output (enroll.sh reads the link) is not disturbed.
+var warnings io.Writer = os.Stderr
 
 var deviceNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$`)
 
@@ -61,6 +66,15 @@ func admin(cfg config, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		devices, err := db.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range devices {
+			if d.Name == name && !d.Revoked() {
+				fmt.Fprintf(warnings, "note: a device named %q is already enrolled (%s). If this link replaces it, revoke the old one afterwards: admin revoke %s\n", name, d.ID, d.ID)
+			}
+		}
 		token, hash, err := auth.NewToken()
 		if err != nil {
 			return err
@@ -77,7 +91,7 @@ func admin(cfg config, args []string, out io.Writer) error {
 			return err
 		}
 		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tNAME\tSTATE\tENROLLED\tLAST SEEN\tSCORE")
+		fmt.Fprintln(w, "ID\tNAME\tSTATE\tENROLLED\tFROM\tLAST SEEN\tSCORE")
 		for _, d := range devices {
 			state := "active"
 			if d.Revoked() {
@@ -87,7 +101,7 @@ func admin(cfg config, args []string, out io.Writer) error {
 			if d.LastScore != nil {
 				score = fmt.Sprint(*d.LastScore)
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, state, stamp(&d.EnrolledAt), stamp(d.LastSeenAt), score)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", d.ID, d.Name, state, stamp(&d.EnrolledAt), d.EnrolledFrom, stamp(d.LastSeenAt), score)
 		}
 		return w.Flush()
 

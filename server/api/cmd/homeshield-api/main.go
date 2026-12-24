@@ -159,10 +159,13 @@ func serve(cfg config) error {
 			Store:    db,
 			Now:      time.Now,
 			Interval: cfg.interval,
-			// One phone checks in hourly. This allows bursts of retries and
-			// little else.
-			Limiter: httpapi.NewRateLimiter(0.5, 30),
-			Log:     logger,
+			// Refused requests counted per source address: a burst of 30,
+			// then one every 10 seconds. Beyond that they get a 429.
+			FailureLimiter: httpapi.NewRateLimiter(0.1, 30),
+			// Reports stored per device: a burst of 20, then one a minute.
+			// The phone sends one an hour, plus one when something changes.
+			DeviceLimiter: httpapi.NewRateLimiter(1.0/60, 20),
+			Log:           logger,
 		}),
 		TLSConfig:         &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}},
 		ReadHeaderTimeout: 5 * time.Second,

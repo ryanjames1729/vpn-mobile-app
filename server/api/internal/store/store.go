@@ -22,6 +22,11 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrTokenUnusable means the enrollment token is unknown, expired or used.
 	ErrTokenUnusable = errors.New("enrollment token is unknown, expired or already used")
+	// ErrTokenUsed is the "already used" case of ErrTokenUnusable. It is told
+	// apart only for the owner's benefit (counters and logs): a token used by
+	// someone else is the sign that an enrollment link leaked. The client is
+	// never told the difference.
+	ErrTokenUsed = fmt.Errorf("%w (used)", ErrTokenUnusable)
 	// ErrReplay means the nonce was already used by this device.
 	ErrReplay = errors.New("nonce already used")
 	// ErrRevoked means the device was revoked while the request was in flight.
@@ -45,6 +50,7 @@ CREATE TABLE IF NOT EXISTS devices (
   public_key   BLOB NOT NULL,           -- DER SubjectPublicKeyInfo
   attestation  TEXT NOT NULL,           -- JSON array of base64 DER certificates; stored, not verified in v1
   enrolled_at  INTEGER NOT NULL,
+  enrolled_from TEXT NOT NULL,          -- tunnel address the enrollment came from
   revoked_at   INTEGER,
   last_seen_at INTEGER,
   last_score   INTEGER
@@ -92,7 +98,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	query.Add("_pragma", "busy_timeout(5000)")
 	query.Add("_pragma", "journal_mode(WAL)")
 	query.Add("_pragma", "foreign_keys(1)")
-	query.Add("_pragma", "synchronous(NORMAL)")
+	// FULL: a commit survives power loss. Recorded nonces must not be lost,
+	// or a restart would reopen a replay window.
+	query.Add("_pragma", "synchronous(FULL)")
 	// BEGIN IMMEDIATE: a transaction takes the write lock at once, so two
 	// writers queue instead of one failing half way.
 	query.Add("_txlock", "immediate")
@@ -139,9 +147,11 @@ type Device struct {
 	Name       string
 	PublicKey  []byte
 	EnrolledAt time.Time
-	RevokedAt  *time.Time
-	LastSeenAt *time.Time
-	LastScore  *int
+	// EnrolledFrom is the tunnel address the enrollment request came from.
+	EnrolledFrom string
+	RevokedAt    *time.Time
+	LastSeenAt   *time.Time
+	LastScore    *int
 }
 
 // Revoked reports whether the device has been revoked.
@@ -158,19 +168,35 @@ func (s *Store) CreateToken(ctx context.Context, hash []byte, deviceName string,
 // TokenDeviceName returns the device name of a usable token, or
 // ErrTokenUnusable. It does not consume the token; Enroll does.
 func (s *Store) TokenDeviceName(ctx context.Context, hash []byte, now time.Time) (string, error) {
+	return tokenState(ctx, s.db, hash, now)
+}
+
+// tokenState returns the device name of a usable token, ErrTokenUsed for a
+// used one, and ErrTokenUnusable for an unknown or expired one.
+func tokenState(ctx context.Context, q interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, hash []byte, now time.Time) (string, error) {
 	var name string
-	err := s.db.QueryRowContext(ctx,
-		`SELECT device_name FROM enroll_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?`,
-		hash, now.Unix()).Scan(&name)
-	if errors.Is(err, sql.ErrNoRows) {
+	var expires int64
+	var used sql.NullInt64
+	err := q.QueryRowContext(ctx,
+		`SELECT device_name, expires_at, used_at FROM enroll_tokens WHERE token_hash = ?`, hash).Scan(&name, &expires, &used)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", ErrTokenUnusable
+	case err != nil:
+		return "", err
+	case used.Valid:
+		return "", ErrTokenUsed
+	case expires <= now.Unix():
 		return "", ErrTokenUnusable
 	}
-	return name, err
+	return name, nil
 }
 
 // Enroll consumes the token and creates the device, as one transaction. If
 // two requests race with the same token, exactly one succeeds.
-func (s *Store) Enroll(ctx context.Context, tokenHash []byte, deviceID string, publicKey []byte, attestationJSON string, now time.Time) (Device, error) {
+func (s *Store) Enroll(ctx context.Context, tokenHash []byte, deviceID string, publicKey []byte, attestationJSON, from string, now time.Time) (Device, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return Device{}, err
@@ -182,29 +208,33 @@ func (s *Store) Enroll(ctx context.Context, tokenHash []byte, deviceID string, p
 		`UPDATE enroll_tokens SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING device_name`,
 		now.Unix(), tokenHash, now.Unix()).Scan(&name)
 	if errors.Is(err, sql.ErrNoRows) {
+		// Say which kind of unusable it is (used, or unknown/expired).
+		if _, stateErr := tokenState(ctx, tx, tokenHash, now); stateErr != nil {
+			return Device{}, stateErr
+		}
 		return Device{}, ErrTokenUnusable
 	}
 	if err != nil {
 		return Device{}, err
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO devices(id, name, public_key, attestation, enrolled_at) VALUES (?, ?, ?, ?, ?)`,
-		deviceID, name, publicKey, attestationJSON, now.Unix()); err != nil {
+		`INSERT INTO devices(id, name, public_key, attestation, enrolled_at, enrolled_from) VALUES (?, ?, ?, ?, ?, ?)`,
+		deviceID, name, publicKey, attestationJSON, now.Unix(), from); err != nil {
 		return Device{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return Device{}, err
 	}
-	return Device{ID: deviceID, Name: name, PublicKey: publicKey, EnrolledAt: now}, nil
+	return Device{ID: deviceID, Name: name, PublicKey: publicKey, EnrolledAt: now, EnrolledFrom: from}, nil
 }
 
-const deviceColumns = `id, name, public_key, enrolled_at, revoked_at, last_seen_at, last_score`
+const deviceColumns = `id, name, public_key, enrolled_at, enrolled_from, revoked_at, last_seen_at, last_score`
 
 func scanDevice(row interface{ Scan(...any) error }) (Device, error) {
 	var d Device
 	var enrolled int64
 	var revoked, seen, score sql.NullInt64
-	if err := row.Scan(&d.ID, &d.Name, &d.PublicKey, &enrolled, &revoked, &seen, &score); err != nil {
+	if err := row.Scan(&d.ID, &d.Name, &d.PublicKey, &enrolled, &d.EnrolledFrom, &revoked, &seen, &score); err != nil {
 		return Device{}, err
 	}
 	d.EnrolledAt = time.Unix(enrolled, 0).UTC()

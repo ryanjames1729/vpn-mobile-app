@@ -105,6 +105,20 @@ func TestParseHeadersRejects(t *testing.T) {
 		}
 	}
 
+	// A DER P-256 signature is at most 72 bytes. That length is accepted
+	// (it occurs for roughly one signature in four) and one more is not.
+	for length, wantErr := range map[int]bool{70: false, 71: false, 72: false, 73: true} {
+		m := base()
+		m[HeaderSignature] = b64.EncodeToString(bytes.Repeat([]byte{0x30}, length))
+		h := http.Header{}
+		for k, v := range m {
+			h.Set(k, v)
+		}
+		if _, err := ParseHeaders(h, true); (err != nil) != wantErr {
+			t.Errorf("%d-byte signature: err %v, want error %v", length, err, wantErr)
+		}
+	}
+
 	// A header given twice is refused: which copy would be signed is ambiguous.
 	for _, name := range []string{HeaderDevice, HeaderTimestamp, HeaderNonce, HeaderSignature} {
 		h := headers(HeaderDevice, goodDevice, HeaderTimestamp, "1798000000", HeaderNonce, goodNonce, HeaderSignature, goodSig)

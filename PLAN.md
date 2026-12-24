@@ -187,7 +187,23 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, low effort for the docs; opus, high effort if something fails on the VM for an unclear reason.
 
 ### M7. API core: enrollment, signed check-ins, storage
-- [ ] Done
+- [x] Built, reviewed and checked in CI (2026-12-24)
+- [ ] Deployed on Oracle (waits on M6's deployment; nothing new to do there except `git pull` and `docker compose up -d --build`)
+
+**Checked:**
+- Go tests (34 tests across 5 packages, run with the race detector) cover every item in "Verify" below, plus: a second device's key, a body or path changed after signing, non-P-256 keys, duplicated headers, the body cap, invalid reports, a revoked device, and that logs hold no report contents or tokens.
+- **Do the tests really test it?** 28 security checks were removed one at a time in a scratch copy (signature not verified, replay accepted, token reusable, expiry ignored, pin not checked, and so on). The tests failed for all 28.
+- The integration test now enrolls and checks in through the real tunnel with `hsctl`: 110 checks, passing locally (userspace WireGuard). It also confirms the API cannot be reached from outside the tunnel, even by an outsider who has a route to the tunnel address, that it listens on the tunnel address only, that TLS 1.2 is refused, and that the API follows the `wireguard` container through a restart. Two deliberate breakages (API listening on every address; restart guard removed) each made it fail.
+- CI on the first push of this milestone: all jobs green on x86 and arm64, kernel and userspace WireGuard.
+
+**Independent review** (a separate reviewer with no view of how the code was written, reading `internal/auth` and the code that uses it): no critical or high findings; no way found to get a request accepted without the enrolled key, or to enroll without a valid unused token. Two medium and five low findings, all fixed:
+- Medium: the rate limit was applied per address before authentication, so any app on the phone could have blocked every check-in with rubbish. Now only refused requests are limited; a signed request always gets through. Tested.
+- Medium (a gap in the design, not the code): someone who sees the enrollment QR code in time could enroll in the phone's place without the owner noticing. The link cannot prevent that, so it is now visible: reuse of a token is counted separately, devices are listed with the address they enrolled from, and a link for an already enrolled name prints a note. The enrollment alert in M8 closes the rest. Written up in ARCHITECTURE.md section 3.
+- Low: nonces were forgotten one second after their window closed (now an hour); database commits could be lost on power failure (now durable); the clock hint in a refusal went to anyone who knew a device ID (now only after the signature verifies); a non-JSON enrollment body was answered before any check (now the generic refusal); one sentence of the spec did not match the code (spec corrected).
+
+**Different from the plan:** the API creates its own certificate at first start, so there is no `gen-cert.sh`. `scripts/admin.sh` was added beside `enroll.sh`. The signing vectors hold a public key and signatures only; no private key is in the repository.
+
+**Not tested:** the Android side of any of this (M11). Whether the Go client's idea of "pinned TLS" matches what the Android HTTP stack does is an M11 question; the server side is the same either way.
 
 **Goal:** the server accepts authenticated posture reports and stores them.
 
@@ -211,6 +227,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Files:** `server/compose.yaml`, `server/ntfy/server.yml`, `server/api/internal/alerts/`, `server/api/internal/watchdog/`, `server/test/integration.sh`, `docs/SETUP.md` (ntfy app and second subscriber).
 
 - ntfy: deny by default, one publish token for the API, one read token for you.
+- Carried over from M7: the "device enrolled" alert is the main defence against a leaked enrollment link (ARCHITECTURE.md section 3). It must say the device's name and the address it enrolled from. M8 also adds the `item_state`, `known_risky_apps` and `alerts` tables as schema version 2, so it needs the first real migration.
 - Rules as ARCHITECTURE.md §6: posture drop, new risky app, missed check-in, device enrolled or revoked. Each alert fires once per event, not once per check-in.
 - SETUP.md gains the lost-phone runbook: remove the peer, revoke the device.
 
@@ -263,6 +280,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 - Enrollment as ARCHITECTURE.md §3: links are accepted only for 5 minutes after tapping "Enroll", and only after the server address and certificate fingerprint are confirmed on screen.
 - Device key generated in the Keystore, StrongBox when available, never exportable. The attestation chain is sent at enrollment and stored unverified.
 - Request signer passes the same `signing-vectors.json` cases as the Go server.
+- Carried over from M7: the server is strict about header syntax (no base64 padding, device ID in lower-case hex, no leading zero in the timestamp, signature at most 72 bytes). Add header-level cases to the shared vectors so the Kotlin client is pinned to the same rules. The timestamp must be checked after the signature on the server; the app should show the server's time when a refusal carries it.
 - Check-in payload: posture items, score, app audit summary. No location, no identifiers beyond the enrolled device ID.
 - Local notification when the tunnel is down or lockdown is off, since the server cannot be reached to say so.
 

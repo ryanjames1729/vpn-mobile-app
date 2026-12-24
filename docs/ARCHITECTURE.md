@@ -138,7 +138,12 @@ Go, standard library HTTP server, `modernc.org/sqlite` for storage. No web frame
 
 There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment link, show the pin, list devices, revoke a device, show counts of refused requests, purge now (listing alerts arrives with M8). `server/scripts/enroll.sh` and `server/scripts/admin.sh` wrap these. Anyone who can run that command already has the server.
 
-Request bodies are capped at 256 KB. Requests are rate-limited per source address (a burst of 30, then one every two seconds). Logs record device ID, endpoint, status, failure reason and source address, never bodies. Binary values in JSON bodies (public key, attestation certificates) are base64url without padding, the same encoding as the signing headers.
+Request bodies are capped at 256 KB. Two rate limits apply, and neither can be used to silence the phone:
+
+- **Refused requests, per source address** (a burst of 30, then one every 10 seconds). Up to the limit a refusal is counted in the database; beyond it the sender gets a 429 and nothing is written. A request that authenticates is never held back by this limit. That matters because every app on the phone shares the phone's tunnel address: a limit applied before authentication would let any of them block the real check-ins with rubbish (T3).
+- **Stored reports, per device** (a burst of 20, then one a minute), so a client stuck in a loop cannot fill the disk.
+
+Logs record device ID, endpoint, status, failure reason and source address, never bodies. Binary values in JSON bodies (public key, attestation certificates) are base64url without padding, the same encoding as the signing headers.
 
 `hsctl`, in the same Go module, is a test client: it enrolls and checks in like the app, with a software key in a file. The integration test drives the API with it through the tunnel. It is built into a separate test image and is not part of the deployed server.
 
@@ -188,12 +193,14 @@ Enrollment binds one phone to one server and happens once per server.
 4. **Phone, confirm.** The app shows the server address and the pin as a short fingerprint. `enroll.sh` prints the same fingerprint. Ryan compares and confirms.
 5. **Phone, key.** The app generates an EC P-256 key pair in the Android Keystore: StrongBox if available, signing only, non-exportable, usable without user presence (the background worker must sign), with the attestation challenge set to the SHA-256 of the token.
 6. **Phone to server.** `POST /v1/enroll` over TLS pinned to `p`, signed with the new key (section 4), with the JSON body `{"token", "public_key", "attestation": [...]}`: the token, the public key (DER SubjectPublicKeyInfo) and the attestation certificate chain, leaf first. The device name is not sent; the server uses the name the token was created with.
-7. **Server.** Checks that the token is known, unexpired and unused (it is looked up by its SHA-256, so the token itself is never compared or stored), accepts only an EC P-256 public key, verifies the request signature against the submitted public key, then in one database transaction marks the token used and stores the device with a random ID and the attestation chain, so two requests racing with one token cannot both succeed. A refused attempt does not use the token up. It raises a "device enrolled" alert (from M8). Returns the device ID, server time and check-in interval.
+7. **Server.** Checks that the token is known, unexpired and unused (it is looked up by its SHA-256, so the token itself is never compared or stored), accepts only an EC P-256 public key, verifies the request signature against the submitted public key, then in one database transaction marks the token used and stores the device with a random ID, the attestation chain and the tunnel address the request came from, so two requests racing with one token cannot both succeed. A refused attempt does not use the token up. It raises a "device enrolled" alert (from M8). Returns the device ID, server time and check-in interval.
 8. **Phone.** Stores server address, pin and device ID. Schedules check-ins.
 
 The attestation chain is stored and not verified in v1. See "The self-grading limit" in the threat model.
 
 Re-enrollment: "Reset enrollment" in the app deletes the key and stored server details. On the server, the old device is revoked.
+
+**If an enrollment link leaks.** Someone who sees the QR code within its 15 minutes, and can reach the API (another tunnel peer, or an app on the phone), could use the token first, with their own key. The phone's own attempt then fails, and the server ends up with a device the owner did not enroll, able to send made-up reports under the phone's name. The link cannot prevent this by itself, so the server makes it visible: an attempt to use an already used token is counted under its own reason (`token_reused` in `admin.sh failures`), `admin.sh devices` shows every device with the tunnel address it enrolled from, and creating a link for a name that is already enrolled prints a note. From M8, every enrollment also raises an alert. If an enrollment fails on the phone for no clear reason, look at `admin.sh devices` and revoke anything that is not yours.
 
 ## 4. Request signing
 
@@ -226,15 +233,15 @@ HS1
 
 1. All headers present exactly once and well-formed: the device ID is 32 lower-case hex characters, the timestamp is plain digits, the nonce decodes to exactly 16 bytes, and base64url values carry no padding.
 2. Device exists and is not revoked.
-3. Timestamp within 300 seconds of server time.
-4. Signature valid for the stored public key.
-5. Nonce not seen before for this device. Nonces are stored in SQLite until their timestamp window has passed, so a restart does not reopen a replay window. The nonce is recorded in the same transaction that stores the report.
+3. Signature valid for the stored public key.
+4. Timestamp within 300 seconds of server time.
+5. Nonce not seen before for this device. Nonces are stored in SQLite, with commits that survive power loss, for an hour longer than their timestamp stays acceptable, so neither a restart, nor a purge that runs while a request is in flight, nor a small backward step of the server's clock reopens a replay window. The nonce is recorded in the same transaction that stores the report.
 
-Only then is the body parsed as a report. A report that fails validation gets a 400 with a reason, since by then the sender is known to be the enrolled phone.
+Between steps 4 and 5 the body is validated as a report. A report that fails validation gets a 400 with a reason, since by then the sender is known to be the enrolled phone; nothing is stored for it, its nonce included, so sending it again gets the same 400.
 
 Enrollment runs the same checks with two differences: there is no device yet, so the key is the one in the body and the device line of the canonical string is empty; and the one-time token takes the place of the nonce record.
 
-A 401 caused by clock skew includes the server time so the app can tell Ryan his clock is wrong. Nothing else is disclosed.
+A 401 caused by clock skew includes the server time so the app can tell Ryan his clock is wrong. That is why the signature is checked before the timestamp: only a sender whose signature verified is told the time, and a stranger learns nothing, not even whether a device ID exists. Nothing else is disclosed.
 
 **Shared test vectors.** `testdata/signing-vectors.json` holds fixed inputs with their expected canonical strings, signatures over them, the public key that verifies those signatures, and whether each must be accepted or refused. The Go server and the Kotlin client both run them, so the two implementations cannot drift. ECDSA signatures differ on every run, so a client is checked by building the same canonical strings and reaching the same accept or refuse verdicts, not by reproducing the signatures. The private key that made them was thrown away; no private key is in the repository.
 
@@ -315,14 +322,14 @@ SQLite, one file, in a volume.
 
 | Table | Holds | Purged |
 |---|---|---|
-| `devices` | ID, name, public key, attestation chain, enrolled and revoked times, last seen, last score | Never; revoked devices are kept as history |
+| `devices` | ID, name, public key, attestation chain, enrolled and revoked times, the tunnel address it enrolled from, last seen, last score | Never; revoked devices are kept as history |
 | `enroll_tokens` | Token hash, device name, expiry, used time | After 24 hours |
 | `checkins` | Device, received time, score, payload JSON | After the retention period |
 | `item_state` | Current state of each posture item per device, and since when | Overwritten in place |
 | `known_risky_apps` | Package, access set, first and last seen, per device | 90 days after last seen |
 | `alerts` | Rule, key, severity, text, created, delivered, resolved | After the retention period |
 | `nonces` | Device, nonce, expiry | After expiry (minutes) |
-| `auth_failures` | Count of refused requests per day, reason and device. The device is left empty when it is unknown, so a stranger cannot fill the table with made-up IDs | After the retention period |
+| `auth_failures` | Count of refused requests per day, reason and device. The device is left empty when it is unknown, so a stranger cannot fill the table with made-up IDs; the per-address limit bounds how fast it is written | After the retention period |
 | `meta` | Schema version | Never |
 
 A purge job runs hourly and at start-up. The tables `item_state`, `known_risky_apps` and `alerts` are created in M8, with the alert rules that use them. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.

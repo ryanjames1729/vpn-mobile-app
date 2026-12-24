@@ -253,13 +253,20 @@ must_work "a check-in whose body was changed after signing is refused" api_as_ph
 must_work "a check-in with a timestamp 10 minutes old is refused" api_as_phone checkin -state /state/phone -skew -600
 devices="$(scripts/admin.sh devices)"
 device_id="$(awk '$2 == "phone" { print $1 }' <<<"$devices")"
-if [[ ${#device_id} -eq 32 ]] && grep -Eq "^$device_id +phone +active .* 100$" <<<"$devices"; then
-  ok "the server lists the device with its latest score"
+if [[ ${#device_id} -eq 32 ]] && grep -Eq "^$device_id +phone +active .* 10\.8\.0\.2 .* 100$" <<<"$devices"; then
+  ok "the server lists the device with its tunnel address and latest score"
 else
-  bad "the server lists the device with its latest score (got: $devices)"
+  bad "the server lists the device with its tunnel address and latest score (got: $devices)"
 fi
+# Another app on the phone, or another peer, sending rubbish must not be able
+# to stop the phone's own check-ins. 40 unsigned requests from the phone's
+# address use up that address's allowance of counted failures.
+# shellcheck disable=SC2016 # this small script runs inside the container
+junk="$(inside client1 sh -c 'for i in $(seq 1 40); do curl -sk -m 5 -o /dev/null -w "%{http_code}\n" -X POST -d x https://10.8.0.1:8443/v1/checkin; done | sort | uniq -c | tr -s " \n" " "')"
+if [[ "$junk" == *" 401 "* && "$junk" == *" 429 "* ]]; then ok "rubbish from the phone's address is refused, then rate-limited"; else bad "rubbish from the phone's address is refused, then rate-limited (got:$junk)"; fi
+must_work "the phone's signed check-in still gets through while rubbish is being limited" api_as_phone checkin -state /state/phone -score 100
 failures="$(scripts/admin.sh failures)"
-for reason in bad_token replayed_nonce bad_signature stale_timestamp; do
+for reason in token_reused replayed_nonce bad_signature stale_timestamp; do
   if grep -q " $reason " <<<"$failures"; then ok "the refused request is counted ($reason)"; else bad "the refused request is counted ($reason)"; fi
 done
 must_fail "the enrollment token is not stored on the server" inside api grep -rqF -- "$token" /data /tls /tmp

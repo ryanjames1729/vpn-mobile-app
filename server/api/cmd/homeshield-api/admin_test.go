@@ -5,6 +5,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -85,14 +86,31 @@ func TestDevicesRevokeAndPin(t *testing.T) {
 	_, hash, _ := auth.NewToken()
 	db.CreateToken(ctx, hash, "pixel", time.Now(), time.Minute)
 	id, _ := auth.NewDeviceID()
-	if _, err := db.Enroll(ctx, hash, id, []byte("k"), "[]", time.Now()); err != nil {
+	if _, err := db.Enroll(ctx, hash, id, []byte("k"), "[]", "10.8.0.2", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	db.Close()
 
 	out, err := run(t, cfg, "devices")
-	if err != nil || !strings.Contains(out, id) || !strings.Contains(out, "active") {
+	if err != nil || !strings.Contains(out, id) || !strings.Contains(out, "active") || !strings.Contains(out, "10.8.0.2") {
 		t.Fatalf("devices: %q, %v", out, err)
+	}
+
+	// A new link for a name that is already enrolled says so, on the side
+	// channel, and still prints a clean link.
+	var notes bytes.Buffer
+	warnings = &notes
+	defer func() { warnings = os.Stderr }()
+	out, err = run(t, cfg, "enroll-link", "pixel")
+	if err != nil || !strings.HasPrefix(out, "homeshield://enroll?") || strings.Count(out, "\n") != 1 {
+		t.Fatalf("enroll-link output must be the link alone: %q, %v", out, err)
+	}
+	if !strings.Contains(notes.String(), id) {
+		t.Errorf("no note about the device already enrolled under that name: %q", notes.String())
+	}
+	notes.Reset()
+	if _, err := run(t, cfg, "enroll-link", "tablet"); err != nil || notes.Len() != 0 {
+		t.Errorf("a new name must not raise a note: %q, %v", notes.String(), err)
 	}
 	if _, err := run(t, cfg, "revoke", "not-an-id"); err == nil {
 		t.Error("revoke must refuse something that is not a device ID")

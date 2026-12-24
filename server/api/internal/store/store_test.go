@@ -36,7 +36,7 @@ func enrolled(t *testing.T, s *Store, id string) Device {
 	if err := s.CreateToken(ctx, h, "phone", base, 15*time.Minute); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.Enroll(ctx, h, id, []byte("key"), "[]", base)
+	d, err := s.Enroll(ctx, h, id, []byte("key"), "[]", "10.8.0.2", base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,22 +55,31 @@ func TestTokenIsUsableOnceAndOnlyUntilExpiry(t *testing.T) {
 	if name, err := s.TokenDeviceName(ctx, hash(1), base.Add(14*time.Minute)); err != nil || name != "pixel" {
 		t.Errorf("fresh token: name %q, err %v", name, err)
 	}
-	if _, err := s.Enroll(ctx, hash(1), "dev-late", []byte("k"), "[]", base.Add(15*time.Minute)); !errors.Is(err, ErrTokenUnusable) {
+	if _, err := s.Enroll(ctx, hash(1), "dev-late", []byte("k"), "[]", "10.8.0.2", base.Add(15*time.Minute)); !errors.Is(err, ErrTokenUnusable) || errors.Is(err, ErrTokenUsed) {
 		t.Errorf("enroll at the moment of expiry: got %v", err)
 	}
 	if _, err := s.Device(ctx, "dev-late"); !errors.Is(err, ErrNotFound) {
 		t.Error("a refused enrollment must not leave a device behind")
 	}
 
-	d, err := s.Enroll(ctx, hash(1), "dev-1", []byte("k"), "[]", base.Add(time.Minute))
+	d, err := s.Enroll(ctx, hash(1), "dev-1", []byte("k"), "[]", "10.8.0.2", base.Add(time.Minute))
 	if err != nil || d.Name != "pixel" {
 		t.Fatalf("first use: device %+v, err %v", d, err)
 	}
-	if _, err := s.Enroll(ctx, hash(1), "dev-2", []byte("k"), "[]", base.Add(2*time.Minute)); !errors.Is(err, ErrTokenUnusable) {
+	stored, _ := s.Device(ctx, "dev-1")
+	if stored.EnrolledFrom != "10.8.0.2" {
+		t.Errorf("the address the enrollment came from was not stored: %+v", stored)
+	}
+	// A second use is refused, and told apart from "unknown" for the owner's
+	// benefit: it is the sign of a leaked link.
+	if _, err := s.Enroll(ctx, hash(1), "dev-2", []byte("k"), "[]", "10.8.0.3", base.Add(2*time.Minute)); !errors.Is(err, ErrTokenUsed) || !errors.Is(err, ErrTokenUnusable) {
 		t.Errorf("second use of a token: got %v", err)
 	}
-	if _, err := s.TokenDeviceName(ctx, hash(1), base.Add(2*time.Minute)); !errors.Is(err, ErrTokenUnusable) {
+	if _, err := s.TokenDeviceName(ctx, hash(1), base.Add(2*time.Minute)); !errors.Is(err, ErrTokenUsed) {
 		t.Errorf("a used token must not look usable: got %v", err)
+	}
+	if _, err := s.TokenDeviceName(ctx, hash(9), base); errors.Is(err, ErrTokenUsed) {
+		t.Error("an unknown token must not be reported as used")
 	}
 }
 
@@ -85,7 +94,7 @@ func TestConcurrentEnrollWithOneTokenHasOneWinner(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, results[i] = s.Enroll(ctx, hash(1), "dev-"+string(rune('a'+i)), []byte("k"), "[]", base)
+			_, results[i] = s.Enroll(ctx, hash(1), "dev-"+string(rune('a'+i)), []byte("k"), "[]", "10.8.0.2", base)
 		}()
 	}
 	wg.Wait()

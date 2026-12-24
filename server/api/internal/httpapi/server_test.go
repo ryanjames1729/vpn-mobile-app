@@ -10,7 +10,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -43,14 +42,20 @@ func newWorld(t *testing.T) *world {
 	}
 	t.Cleanup(func() { s.Close() })
 	w := &world{t: t, store: s, now: time.Unix(1798000000, 0), logs: &bytes.Buffer{}}
-	w.handler = New(Config{
-		Store:    s,
-		Now:      func() time.Time { return w.now },
-		Interval: time.Hour,
-		Limiter:  NewRateLimiter(1000, 1000),
-		Log:      slog.New(slog.NewJSONHandler(w.logs, nil)),
-	})
+	w.limits(NewRateLimiter(1000, 1000), NewRateLimiter(1000, 1000))
 	return w
+}
+
+// limits rebuilds the handler with the given rate limiters.
+func (w *world) limits(failures, perDevice *RateLimiter) {
+	w.handler = New(Config{
+		Store:          w.store,
+		Now:            func() time.Time { return w.now },
+		Interval:       time.Hour,
+		FailureLimiter: failures,
+		DeviceLimiter:  perDevice,
+		Log:            slog.New(slog.NewJSONHandler(w.logs, nil)),
+	})
 }
 
 func newKey(t *testing.T) *ecdsa.PrivateKey {
@@ -295,9 +300,18 @@ func TestEnrollRefusals(t *testing.T) {
 	if devices, _ := w.store.Devices(ctx); len(devices) != 1 {
 		t.Errorf("want exactly one device after all that, have %d", len(devices))
 	}
+	// A body that is not JSON gets the same generic refusal, and is counted.
+	status, body = w.send(request{path: "/v1/enroll", key: key, body: []byte("not json")})
+	w.refused("junk body", status, body)
+
 	f := w.failures()
-	if f[reasonBadToken] != 4 || f[reasonBadSignature] != 1 || f[reasonBadKey] != 2 || f[reasonMalformed] != 1 {
+	if f[reasonBadToken] != 3 || f[reasonTokenReused] != 1 || f[reasonBadSignature] != 1 || f[reasonBadKey] != 2 ||
+		f[reasonMalformed] != 1 || f[reasonMalformedBody] != 1 {
 		t.Errorf("failure counters: %v", f)
+	}
+	devices, _ := w.store.Devices(ctx)
+	if devices[0].EnrolledFrom != "192.0.2.1" {
+		t.Errorf("the source address of the enrollment was not stored: %+v", devices[0])
 	}
 }
 
@@ -345,6 +359,18 @@ func TestCheckinRefusals(t *testing.T) {
 		t.Fatal("two devices got the same ID")
 	}
 
+	// The path must be signed exactly as it is sent. A percent-encoded path
+	// reaches the same handler, so it is only accepted when signed that way.
+	q = good()
+	q.path, q.signedPath = "/v1/%63heckin", "/v1/checkin"
+	status, body = w.send(q)
+	w.refused("percent-encoded path signed in its plain form", status, body)
+	q = good()
+	q.path = "/v1/%63heckin"
+	if status, _ := w.send(q); status != 200 {
+		t.Errorf("percent-encoded path signed as sent: %d, want 200", status)
+	}
+
 	// Missing or malformed headers.
 	for _, name := range []string{auth.HeaderDevice, auth.HeaderTimestamp, auth.HeaderNonce, auth.HeaderSignature} {
 		q = good()
@@ -357,11 +383,11 @@ func TestCheckinRefusals(t *testing.T) {
 	status, body = w.send(q)
 	w.refused("garbage signature", status, body)
 
-	if w.checkins(id) != 0 {
-		t.Fatalf("no refused request may be stored; have %d", w.checkins(id))
+	if w.checkins(id) != 1 {
+		t.Fatalf("no refused request may be stored; have %d check-ins, want the one accepted above", w.checkins(id))
 	}
 	f := w.failures()
-	if f[reasonBadSignature] != 6 || f[reasonUnknownDevice] != 1 || f[reasonMalformed] != 4 {
+	if f[reasonBadSignature] != 7 || f[reasonUnknownDevice] != 1 || f[reasonMalformed] != 4 {
 		t.Errorf("failure counters: %v", f)
 	}
 	// The unknown device ID, which the sender chose, was not stored.
@@ -392,11 +418,25 @@ func TestStaleTimestamps(t *testing.T) {
 		t.Errorf("stored %d check-ins, failures %v", w.checkins(id), w.failures())
 	}
 
-	// Enrollment obeys the same window.
+	// Only a sender whose signature verifies is told the time. A stranger
+	// with a stale timestamp learns nothing, not even that the device exists.
+	stranger := newKey(t)
+	status, body := w.send(request{path: "/v1/checkin", deviceID: id, key: stranger, body: report(90), timestamp: w.now.Unix() - 301})
+	w.refused("stale and signed by a stranger", status, body)
+	status, body = w.send(request{path: "/v1/checkin", deviceID: strings.Repeat("0", 32), key: stranger, body: report(90), timestamp: w.now.Unix() - 301})
+	w.refused("stale, for a device that does not exist", status, body)
+
+	// Enrollment obeys the same window, with the same rule about the time.
 	fresh := newKey(t)
-	status, body := w.send(request{path: "/v1/enroll", key: fresh, body: enrollBody(t, w.token("p"), &fresh.PublicKey), timestamp: w.now.Unix() - 301})
+	token := w.token("p")
+	status, body = w.send(request{path: "/v1/enroll", key: fresh, body: enrollBody(t, token, &fresh.PublicKey), timestamp: w.now.Unix() - 301})
 	if status != 401 || body["server_time"] == nil {
-		t.Errorf("stale enroll: %d %v", status, body)
+		t.Errorf("stale enroll with a valid token and key: %d %v", status, body)
+	}
+	status, body = w.send(request{path: "/v1/enroll", key: stranger, body: enrollBody(t, token, &fresh.PublicKey), timestamp: w.now.Unix() - 301})
+	w.refused("stale enroll signed by another key", status, body)
+	if status, _ := w.send(request{path: "/v1/enroll", key: fresh, body: enrollBody(t, token, &fresh.PublicKey)}); status != 200 {
+		t.Error("a stale attempt must not use the token up")
 	}
 }
 
@@ -423,21 +463,31 @@ func TestReplay(t *testing.T) {
 	status, body = w.send(q)
 	w.refused("replay at the edge of the window", status, body)
 
-	// Past the window the nonce may be purged, and then the timestamp refuses it.
-	w.now = w.now.Add(2 * time.Second)
-	if r, _ := w.store.Purge(ctx, w.now, 90*24*time.Hour); r.Nonces == 0 {
-		t.Error("the expired nonce should have been purged")
+	// The nonce is kept well past the window. So a purge that runs late, or
+	// with a clock that is ahead, between the timestamp check and the nonce
+	// check of a replay does not let the replay through.
+	if r, _ := w.store.Purge(ctx, w.now.Add(30*time.Minute), 90*24*time.Hour); r.Nonces != 0 {
+		t.Error("a nonce must outlive its timestamp window by a wide margin")
 	}
+	status, body = w.send(q)
+	w.refused("replay at the edge of the window, after a purge with a clock that is ahead", status, body)
+
+	// Past the window the timestamp refuses it, whatever happened to the nonce.
+	w.now = w.now.Add(2 * time.Second)
 	status, body = w.send(q)
 	if status != 401 || body["server_time"] == nil {
 		t.Errorf("replay after the window: %d %v, want a stale-timestamp refusal", status, body)
+	}
+	// Only long after that is the nonce forgotten.
+	if r, _ := w.store.Purge(ctx, w.now.Add(NonceMargin), 90*24*time.Hour); r.Nonces != 1 {
+		t.Errorf("the nonce should be purged an hour past its window, purged %d", r.Nonces)
 	}
 
 	// The same nonce from a different device is not a replay.
 	if status, _ := w.send(request{path: "/v1/checkin", deviceID: id2, key: key2, body: report(70), nonce: nonce}); status != 200 {
 		t.Errorf("same nonce, other device: %d", status)
 	}
-	if w.checkins(id) != 1 || w.checkins(id2) != 1 || w.failures()[reasonReplay] != 2 {
+	if w.checkins(id) != 1 || w.checkins(id2) != 1 || w.failures()[reasonReplay] != 3 {
 		t.Errorf("stored %d and %d, failures %v", w.checkins(id), w.checkins(id2), w.failures())
 	}
 }
@@ -485,6 +535,14 @@ func TestInvalidReportIsRefusedAfterAuthentication(t *testing.T) {
 	if w.checkins(id) != 0 {
 		t.Errorf("an invalid report must not be stored; have %d", w.checkins(id))
 	}
+	// Sending the very same refused request again gets the same answer: it
+	// stored nothing, so there is nothing to replay.
+	again := request{path: "/v1/checkin", deviceID: id, key: key, body: []byte(`{"schema":2}`), nonce: "AAECAwQFBgcICQoLDA0ODw"}
+	for i := 0; i < 3; i++ {
+		if status, _ := w.send(again); status != 400 {
+			t.Errorf("repeat %d of an invalid report: %d, want 400", i, status)
+		}
+	}
 	// The minimal valid report is accepted.
 	status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: []byte(`{"schema":1,"app_version":"0.1.0","posture":{"score":0}}`)})
 	if status != 200 {
@@ -508,11 +566,60 @@ func TestBodyCap(t *testing.T) {
 	}
 }
 
-func TestRateLimit(t *testing.T) {
+func TestJunkFromThePhonesAddressCannotSilenceThePhone(t *testing.T) {
 	w := newWorld(t)
 	id, key := w.enroll()
-	w.handler = New(Config{Store: w.store, Now: func() time.Time { return w.now }, Interval: time.Hour,
-		Limiter: NewRateLimiter(1, 3), Log: slog.New(slog.NewJSONHandler(io.Discard, nil))})
+	w.limits(NewRateLimiter(0.1, 3), NewRateLimiter(1000, 1000))
+	stranger := newKey(t)
+	junk := func() int {
+		status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: stranger, body: report(1)})
+		return status
+	}
+
+	// Another app on the phone has the same source address as homeshield.
+	// It sends rubbish: the first few are refused and counted, the rest are
+	// turned away without touching the database.
+	statuses := []int{}
+	for i := 0; i < 6; i++ {
+		statuses = append(statuses, junk())
+	}
+	if got := fmt.Sprint(statuses); got != "[401 401 401 429 429 429]" {
+		t.Fatalf("junk statuses %s, want three counted refusals then 429", got)
+	}
+	if n := w.failures()[reasonBadSignature]; n != 3 {
+		t.Errorf("%d failures counted, want 3: the rest must not be written", n)
+	}
+
+	// The real phone, from that same address, is not affected at all.
+	for i := 0; i < 5; i++ {
+		if status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)}); status != 200 {
+			t.Fatalf("signed check-in %d while junk is being limited: %d, want 200", i, status)
+		}
+		junk()
+	}
+	// Nor is an enrollment.
+	fresh := newKey(t)
+	if status, _ := w.send(request{path: "/v1/enroll", key: fresh, body: enrollBody(t, w.token("second"), &fresh.PublicKey)}); status != 200 {
+		t.Errorf("enrollment while junk is being limited: %d, want 200", status)
+	}
+
+	// Another address has its own allowance, and the allowance refills.
+	r := httptest.NewRequest("POST", "/v1/checkin", nil)
+	r.RemoteAddr = "10.8.0.9:1234"
+	if status, _ := w.do(r); status != 401 {
+		t.Errorf("junk from another address: %d, want 401 (its own allowance)", status)
+	}
+	w.now = w.now.Add(10 * time.Second)
+	if status := junk(); status != 401 {
+		t.Errorf("junk after the allowance refilled: %d, want 401", status)
+	}
+}
+
+func TestALoopingDeviceCannotFillTheDisk(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	id2, key2 := w.enroll()
+	w.limits(NewRateLimiter(1000, 1000), NewRateLimiter(1, 3))
 
 	statuses := []int{}
 	for i := 0; i < 5; i++ {
@@ -520,15 +627,15 @@ func TestRateLimit(t *testing.T) {
 		statuses = append(statuses, status)
 	}
 	if got := fmt.Sprint(statuses); got != "[200 200 200 429 429]" {
-		t.Fatalf("statuses %s, want three accepted then refused", got)
+		t.Fatalf("statuses %s, want three stored then 429", got)
 	}
-	// Another address has its own allowance.
-	r := httptest.NewRequest("POST", "/v1/checkin", nil)
-	r.RemoteAddr = "10.8.0.9:1234"
-	if status, _ := w.do(r); status == 429 {
-		t.Error("the limit must be per source address")
+	if w.checkins(id) != 3 {
+		t.Errorf("stored %d reports, want 3", w.checkins(id))
 	}
-	// Two seconds later two more are allowed.
+	// The limit is per device, and it refills.
+	if status, _ := w.send(request{path: "/v1/checkin", deviceID: id2, key: key2, body: report(90)}); status != 200 {
+		t.Errorf("another device: %d, want 200", status)
+	}
 	w.now = w.now.Add(2 * time.Second)
 	for i, want := range []int{200, 200, 429} {
 		if status, _ := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: report(90)}); status != want {
