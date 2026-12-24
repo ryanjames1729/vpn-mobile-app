@@ -193,8 +193,8 @@ From the Diagnostics screen of release `v0.0.1` on the owner's Pixel 8 Pro: Andr
 |---|---|---|---|
 | 1 | `adb install` with Advanced Protection on; `-r` update | `adb install` works with Advanced Protection **off**. Not yet tried with it on | **Open** |
 | 2 | Is `QUERY_ADVANCED_PROTECTION_MODE` granted to a sideloaded app | Granted. The API returned `false`; whether it returns `true` when the mode is on is seen when item 1 is tried | Answered in part |
-| 3 | Does `getActiveAdmins()` list other apps' admins | Returned none. Needs the owner's look at Settings to tell "none active" from "hidden" | **Open** |
-| 4 | Does `getEnabledAccessibilityServiceList` list other apps' services | Returned none, and the `enabled_accessibility_services` setting was empty too. Same caveat as item 3 | **Open** |
+| 3 | Does `getActiveAdmins()` list other apps' admins | Returned none, and Settings shows none switched on. Consistent, but with nothing to see it does not show that another app's admin would be visible | Consistent; not proven |
+| 4 | Does `getEnabledAccessibilityServiceList` list other apps' services | Returned none, and the `enabled_accessibility_services` setting was empty too. The owner then reported two entries shown as on in Settings, Accessibility (seen after Advanced Protection was switched on). **Possible mismatch**: either other apps' services are hidden from the app, or those entries are not enabled accessibility services. Needs a second report to settle. Until then the audit must not show "no accessibility services" as a pass | **Open** |
 | 5 | Can AppOps modes of other apps be read | Yes: no call was refused across 111 app and access pairs. Modes came back as a mix of allowed, errored (switched off) and default. "Default" means "decided by the permission grant", so access = allowed, or default with the granted flag. Accuracy against Settings not yet compared | Answered; accuracy open |
 | 6 | Which settings keys are readable | Readable: `development_settings_enabled`, `adb_enabled`, `adb_wifi_enabled`, `private_dns_mode`, `private_dns_specifier`, `package_verifier_user_consent`, `enabled_accessibility_services`, `enabled_notification_listeners`. `always_on_vpn_lockdown` was not refused but was empty with no VPN configured. `always_on_vpn_app` is refused, as predicted | Answered, except the lockdown key (M6) |
 | 7 | `LinkProperties` Private DNS with the tunnel up | Needs the tunnel | M6 |
@@ -206,7 +206,10 @@ From the Diagnostics screen of release `v0.0.1` on the owner's Pixel 8 Pro: Andr
 Also seen:
 
 - `QUERY_ALL_PACKAGES` gives a sideloaded app the full list: 420 packages, 69 of them user apps.
-- Notification access: 6 apps, the same count from the API and from the settings key.
+- Notification access: 6 apps, the same count from the API and from the settings key, and the owner counted 6 in Settings.
+- Install unknown apps: the app read no app as allowed, and the owner saw none allowed in Settings.
+- Display over other apps: the app read 5 as allowed (7 with the granted flag). The owner saw about 25 apps on that Settings page; how many of them are allowed is not yet known.
+- Advanced Protection was switched on after this run. A report with it on has not been shared yet.
 - Lock screen: secure, strength bucket "medium".
 - Root indicators: none, as expected on a stock phone.
 - `private_dns_mode` reads as empty when the setting has never been changed.

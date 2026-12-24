@@ -83,7 +83,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Not checked yet:**
 - `adb install` and `adb install -r` with Advanced Protection on.
-- Whether the app's lists agree with Settings (device admins, accessibility services, notification access, special access). The counts are in; the comparison is Ryan's.
+- Ryan's comparison with Settings (2026-12-24): device admins, notification access and install-unknown-apps agree. **Accessibility may not agree**: the app saw no enabled service, Settings shows two entries as on. Display over other apps is not yet comparable (need the number allowed, not listed). Both wait on a second report.
+- Advanced Protection is now on. The app's reading with it on has not been shared.
 - Background job cadence over a day.
 - The three probes that need the tunnel (reach `10.8.0.1`, Private DNS under the tunnel, the kill-switch setting). These move to M6.
 
