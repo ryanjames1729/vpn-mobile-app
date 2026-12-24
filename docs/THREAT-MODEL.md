@@ -12,7 +12,7 @@ homeshield is a security tool for one person, one phone and one server. This doc
 | A2 | Posture reports and the list of risky apps | SQLite on the server; in transit from the phone |
 | A3 | WireGuard keys (server private key, peer preshared keys) | Server volume. Peer private keys exist only on the peer |
 | A4 | The device signing key | Android Keystore on the phone, non-exportable |
-| A5 | Server secrets: TLS private key, ntfy tokens, AdGuard admin password | Server volume and a gitignored `.env` |
+| A5 | Server secrets: TLS private key, ntfy password and publish token, AdGuard admin password | Server volume and a gitignored `.env` |
 | A6 | The APK signing key | Ryan's computer and GitHub Actions secrets |
 | A7 | The alert channel: that a real alert arrives, and a fake one does not | ntfy on the server, the ntfy app, a second subscriber |
 | A8 | The home network behind the server | Reachable from the server once it runs at home |
@@ -114,7 +114,7 @@ v1 handles this in three ways, none of which fully solve it:
 | WireGuard server private key, preshared keys | Server volume, created on first start | The repository, CI, chat logs |
 | WireGuard peer private key | Shown once as a QR code, then only on the peer | The server after display, the repository |
 | TLS private key | Server volume | The repository. The certificate's public-key hash is not secret |
-| ntfy tokens, AdGuard admin password | Gitignored `.env`, mode 600 | The repository |
+| ntfy password and publish token, AdGuard admin password | Gitignored `.env`, mode 600 | The repository |
 | APK signing keystore and passwords | Ryan's computer, GitHub Actions secrets | The repository, the Claude session |
 | Device signing key | Android Keystore | Anywhere else; it is not exportable |
 | Enrollment token | Shown once, valid 15 minutes, single use, stored hashed | Logs |

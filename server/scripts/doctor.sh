@@ -133,6 +133,21 @@ else
   if [[ "$answer" == 0.0.0.0 ]]; then ok "an ad domain (doubleclick.net) is blocked"; else problem "doubleclick.net is not blocked (got \"$answer\"). The blocklist may not have downloaded yet; try again in a minute"; fi
 fi
 
+echo "== alerts"
+# An alert is stored first and pushed second. One that stays "waiting" means
+# the API cannot hand it to ntfy.
+alert_rows="$(docker compose exec -T api homeshield-api admin alerts 2>/dev/null || true)"
+if [[ "$alert_rows" != RAISED* ]]; then
+  problem "could not read the alert history from the API; see: docker compose logs api"
+else
+  waiting="$(grep -c ' waiting (' <<<"$alert_rows" || true)"
+  if [[ "$waiting" -eq 0 ]]; then
+    ok "no alert is waiting to be pushed"
+  else
+    problem "$waiting alert(s) are stored but not pushed yet. If this stays so for a minute, see: docker compose logs ntfy api"
+  fi
+fi
+
 echo "== disk"
 free_percent="$(df -P . | awk 'NR == 2 { gsub("%", "", $5); print 100 - $5 }')"
 if [[ "${free_percent:-0}" -ge 15 ]]; then ok "$free_percent% of the disk is free"; else problem "only ${free_percent:-?}% of the disk is free"; fi

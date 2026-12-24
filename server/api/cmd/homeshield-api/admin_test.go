@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -124,9 +125,28 @@ func TestDevicesRevokeAndPin(t *testing.T) {
 	if out, _ := run(t, cfg, "devices"); !strings.Contains(out, "revoked") {
 		t.Errorf("after revoke: %q", out)
 	}
+	// Revoking is told to the owner, once.
+	run(t, cfg, "revoke", id)
+	out, err = run(t, cfg, "alerts")
+	if err != nil || strings.Count(out, "Device revoked: pixel") != 1 || strings.Count(out, "Device enrolled: pixel") != 1 {
+		t.Errorf("alerts after enrolling and revoking twice: %q, %v", out, err)
+	}
+	if !strings.Contains(out, "waiting (0 tries)") || !strings.Contains(out, "device_event") {
+		t.Errorf("an alert nobody has pushed must show as waiting: %q", out)
+	}
+	if out, err := run(t, cfg, "test-alert"); err != nil || !strings.Contains(out, "test alert stored") {
+		t.Errorf("test-alert: %q, %v", out, err)
+	}
+	if out, _ := run(t, cfg, "alerts"); !strings.Contains(out, "homeshield test alert") {
+		t.Errorf("the test alert is not listed: %q", out)
+	}
 	out, err = run(t, cfg, "pin")
 	if err != nil || !strings.Contains(out, "pin: ") || !strings.Contains(out, "fingerprint: ") {
 		t.Errorf("pin: %q, %v", out, err)
+	}
+	// The whole-certificate hash, as the ntfy app and browsers show it.
+	if !regexp.MustCompile(`certificate sha256: ([0-9A-F]{2}:){31}[0-9A-F]{2}\n`).MatchString(out) {
+		t.Errorf("pin must print the certificate's SHA-256: %q", out)
 	}
 	for _, args := range [][]string{{"failures"}, {"purge"}} {
 		if _, err := run(t, cfg, args...); err != nil {

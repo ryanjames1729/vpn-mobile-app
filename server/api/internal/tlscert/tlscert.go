@@ -165,3 +165,24 @@ func ClientConfig(pin string) (*tls.Config, error) {
 		},
 	}, nil
 }
+
+// CertSHA256 returns the SHA-256 of the whole certificate, as colon-separated
+// hex. This is the fingerprint other programs show when asked to trust a
+// self-signed certificate (the ntfy app, a browser), so the owner can
+// compare. It is not the pin, which covers the public key only.
+func CertSHA256(dir string) (string, error) {
+	data, err := os.ReadFile(CertPath(dir))
+	if err != nil {
+		return "", err
+	}
+	block, _ := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return "", errors.New("the certificate file is not PEM")
+	}
+	sum := sha256.Sum256(block.Bytes)
+	parts := make([]string, len(sum))
+	for i, b := range sum {
+		parts[i] = fmt.Sprintf("%02X", b)
+	}
+	return strings.Join(parts, ":"), nil
+}

@@ -47,7 +47,7 @@ Two programs are written for this project: the Go API service and the Kotlin And
 
 **Following a restart.** If Docker restarts the `wireguard` container, that container gets a new network and anything sharing the old one is left running but unreachable. Each sharing service is therefore started through a small wrapper, `server/common/netns-guard.sh`: it waits for the tunnel address before starting the service, and exits when Docker's interfaces vanish from its network, so Docker's restart policy starts the service again on the new network. The same wrapper covers a reboot, where Docker starts containers in no particular order. Every service listens on `10.8.0.1` (or loopback) only, and that address exists only after the firewall has loaded, so nothing can listen before the firewall is in place.
 
-**Privileges.** `wireguard` runs as root with the single capability `NET_ADMIN`. `api` and `adguard` run as an unprivileged user with no capabilities; `adguard` it can listen on port 53 because the shared network allows unprivileged processes to bind low ports (`net.ipv4.ip_unprivileged_port_start=0`, set on the `wireguard` service). All containers have a read-only root filesystem and `no-new-privileges`.
+**Privileges.** `wireguard` runs as root with the single capability `NET_ADMIN`. `api`, `ntfy` and `adguard` run as an unprivileged user with no capabilities (the ntfy image's own default is root; the compose file overrides it); `adguard` it can listen on port 53 because the shared network allows unprivileged processes to bind low ports (`net.ipv4.ip_unprivileged_port_start=0`, set on the `wireguard` service). All containers have a read-only root filesystem and `no-new-privileges`.
 
 ### 2.2 Addressing
 
@@ -120,7 +120,9 @@ On the phone: import into the official WireGuard app, then in Android settings t
 
 The API creates one self-signed EC P-256 certificate the first time it starts, with the subject alternative name `IP:10.8.0.1`, valid for ten years, used by both the API and ntfy. The certificate and its private key live in the `tls` volume, the key readable by the service user only. An existing pair is never replaced: if one of the two files is missing the API refuses to start, because the phone is pinned to the old key. (The plan had a `gen-cert.sh` script for this. Doing it in the API removes a container and a dependency on `openssl`, and lets the certificate's properties be unit tested.)
 
-The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. Its **fingerprint**, for a person to compare by eye, is the first 8 bytes of that hash as four groups of hex, for example `3FA9-01C2-77B0-E4D1`. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted. The ntfy app is given the certificate file once, through its own certificate settings.
+The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. Its **fingerprint**, for a person to compare by eye, is the first 8 bytes of that hash as four groups of hex, for example `3FA9-01C2-77B0-E4D1`. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted.
+
+The ntfy app is a separate program with its own trust settings. When it first meets the server it shows the certificate and asks whether to trust it; what it shows is the SHA-256 of the whole certificate, not our pin. `scripts/admin.sh pin` prints that value too ("certificate sha256"), so it can be compared before accepting. A browser on the second subscriber shows the same value.
 
 Changing the certificate means re-enrolling. That is deliberate: the only planned change is the migration to the MacBook, which re-enrolls anyway.
 
@@ -136,7 +138,7 @@ Go, standard library HTTP server, `modernc.org/sqlite` for storage. No web frame
 | `POST /v1/enroll` | One-time token, plus a signature by the key being enrolled | Register a device |
 | `POST /v1/checkin` | Device signature | Submit a posture report |
 
-There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment link, show the pin, list devices, revoke a device, show counts of refused requests, purge now (listing alerts arrives with M8). `server/scripts/enroll.sh` and `server/scripts/admin.sh` wrap these. Anyone who can run that command already has the server.
+There is no administrative HTTP API. Administration is a command-line tool inside the container that works on the database directly (`docker compose exec api homeshield-api admin ...`): create an enrollment link, show the pin, list devices, revoke a device, list alerts and whether each was pushed, raise a test alert, show counts of refused requests, purge now. `server/scripts/enroll.sh` and `server/scripts/admin.sh` wrap these. Anyone who can run that command already has the server.
 
 Request bodies are capped at 256 KB. Two rate limits apply, and neither can be used to silence the phone:
 
@@ -149,10 +151,19 @@ Logs record device ID, endpoint, status, failure reason and source address, neve
 
 ### 2.7 ntfy
 
-- `auth-default-access: deny-all`.
-- User `api`: write-only on topic `hs-alerts`, authenticated by token.
-- User `owner`: read-only on `hs-alerts`. Used by the ntfy app on the phone and by the second subscriber.
-- No upstream server configured, so nothing is ever forwarded to ntfy.sh. Attachments and web push disabled. Message cache 12 hours.
+The official image, pinned by digest, run as an unprivileged user with a read-only root filesystem, started through the same restart wrapper as the other services.
+
+- Two listeners. `10.8.0.1:2586` is TLS with the API's certificate and key, for the phone and the second subscriber. `127.0.0.1:2587` is plain HTTP for the API, which shares the network; nothing outside the server's own containers can reach loopback.
+- `auth-default-access: deny-all`. Nobody reads or writes anything unless a rule allows it.
+- User `api`: write-only on the topic `hs-alerts`, authenticated by a token (`HS_NTFY_PUBLISH_TOKEN`). The token cannot read the topic or touch any other. ntfy requires every user to have a password; this one's is random, made new at every start and kept nowhere.
+- User `owner`: read-only on `hs-alerts`, authenticated by a password (`HS_NTFY_OWNER_PASSWORD`). Used by the ntfy app on the phone and by the second subscriber. A password, not a token, because that is what the ntfy app asks for. It cannot publish: a stolen phone, or another app that learned the password, can read alerts but cannot forge one (A7).
+- No sign-up, no admin user. The web page stays on, so that a laptop on the tunnel can subscribe in a browser; it asks for the user and password when the topic is added. The page's own account screens are off.
+- **The user database is not kept.** ntfy lets anyone who knows a user's password create an access token for that user, and such a token is separate from the password. Kept on disk, it would go on working after the password was changed. So the database lives in memory-backed storage and is rebuilt from the configuration every time ntfy starts: changing the password and restarting ntfy shuts out everyone who knew the old one. ntfy itself refuses to change or delete these two users over its API.
+- No upstream server configured, so nothing is ever forwarded to ntfy.sh. Attachments, web push, e-mail and phone calls are not configured. Message cache 12 hours.
+- The configuration is written by a short-lived container with no network (`ntfy-seed`, built from `server/ntfy/`), from a template and the two values in `.env`. It hashes the passwords with bcrypt; the file holds the hashes and the token. Unlike AdGuard Home's, this file is written again at every start, because ntfy never changes it. After changing either value in `.env`: `docker compose up -d`, then `docker compose restart ntfy`.
+- The same seed container prepares ntfy's data volume (the 12-hour message cache). The official image has no folder for it, so Docker would create the volume owned by root, where the unprivileged ntfy could not write.
+
+What a push contains: the device's name, the ID of the check that changed, package names of apps to review, times. A phone shows that on its lock screen unless Android is told to hide notification content.
 
 ### 2.8 AdGuard Home
 
@@ -167,7 +178,7 @@ Logs record device ID, endpoint, status, failure reason and source address, neve
 
 ### 2.9 Configuration and secrets
 
-`server/scripts/init.sh` creates `.env` from `.env.example` and generates the random values in it (the AdGuard admin password; ntfy tokens from M8). Run again, it keeps what is there and adds only what is missing. `.env` is gitignored and mode 600. Keys and databases live in named Docker volumes.
+`server/scripts/init.sh` creates `.env` from `.env.example` and generates the random values in it (the AdGuard admin password, the ntfy password alerts are read with, and the ntfy token the API publishes with). Run again, it keeps what is there and adds only what is missing. `.env` is gitignored and mode 600. Keys and databases live in named Docker volumes.
 
 | Setting | Default |
 |---|---|
@@ -181,6 +192,8 @@ Logs record device ID, endpoint, status, failure reason and source address, neve
 | `HS_DNS_FALLBACK` | `https://1.1.1.1/dns-query` (empty for none) |
 | `HS_DNS_BLOCKLIST_URL` | the AdGuard DNS filter |
 | `HS_ADGUARD_PASSWORD` | generated by `init.sh` |
+| `HS_NTFY_OWNER_PASSWORD` | generated by `init.sh`; typed into the ntfy app once |
+| `HS_NTFY_PUBLISH_TOKEN` | generated by `init.sh`; used by the server only |
 
 ## 3. Enrollment
 
@@ -301,18 +314,31 @@ Android may delay background work for apps that are rarely opened. The M3 probe 
 
 ## 6. Alert rules
 
-Evaluated on the server at each check-in, plus a watchdog timer for silence.
+Evaluated on the server at each check-in, plus a watchdog timer for silence. The rules are one Go package with no clock and no database of its own (`internal/alerts`); the store calls it inside the transaction that records the report, so an alert and its cause are saved together or not at all. A refused or replayed request raises nothing.
 
 | Rule | Fires when | Priority | Repeats |
 |---|---|---|---|
-| `posture_drop` | An item of severity critical or high goes from pass to fail, or the score falls by 10 or more since the previous report | High; urgent for critical items | Once per transition. A low-priority "recovered" note when it passes again |
+| `posture_drop` | An item of severity critical or high goes from pass (or unknown) to fail, or the score falls by 10 or more since the previous report | High; urgent for critical items | Once per transition. A low-priority "recovered" note when it passes again |
 | `risky_app_new` | A package appears in `risky` that was not there before, or gains a new kind of access | High | Once per package and access set |
 | `missed_checkin` | No report for longer than `HS_MISSED_CHECKIN_SECONDS` | High | Once, then every 24 hours while silent. A "back online" note on return |
 | `device_event` | A device is enrolled or revoked | Default | Once |
 
+Details that the table leaves open:
+
+- **The first report is a baseline.** It raises no posture or app alert: there is nothing to compare it with, and the owner is looking at the app at that moment. The same holds for a check the server has not seen from this device before (an app update adds one): its first value is recorded, not alerted.
+- **One failure, one alert.** A check that stays failed, report after report, alerts once. So does one that goes fail, unknown, fail. The alert stays open until the check passes, which closes it with the "recovered" note.
+- **Item and score together make one push.** When a serious item fails, its alert says the old and new score. The separate score alert is for a fall with no serious item behind it (several smaller checks, or checks that can no longer be read).
+- **Apps are remembered with every kind of access they have ever had.** An app that loses an access and regains it, or leaves the list and returns, is not news. An app not listed for the whole retention period is forgotten, and would be news again.
+- **Many apps at once make one push.** A phone restore that brings fifty apps back sends one alert that names the first ten and counts the rest.
+- **The enrollment alert names the device, its ID, and the tunnel address it enrolled from,** and says how to revoke it. This is the owner's defence against a leaked enrollment link (section 3).
+- **Silence is measured from the last report,** or from enrollment for a device that never reported. Revoked devices are not watched. For a while after the server starts (twice the check-in interval) the watchdog raises nothing: while the server was off no phone could report, and it must not blame the phone for its own silence.
+- **Revoking a device closes its open alerts.**
+
 Authentication failures (bad signature, replayed nonce, unknown device) are counted and visible through the admin tool. They do not page in v1.
 
-An alert is a row in the database first and a push second. If ntfy is down the alert is retried, and it is never lost from the history.
+**Delivery.** An alert is a row in the database first and a push second. A loop in the API sends the waiting rows to ntfy oldest first, at once when a request raises one and every 10 seconds otherwise, and marks each row when ntfy accepts it. If ntfy is down the rows wait and are tried again; sending stops at the first failure, so alerts arrive in the order they were raised. A push delivered more than 10 minutes late says when it was raised. If ntfy refuses one message outright (too long, malformed), a plain stand-in is pushed in its place that points to the history, so one bad message cannot hold back every alert behind it. Delivery is at-least-once: if the server stops between ntfy accepting a push and the row being marked, that one alert arrives twice. `scripts/admin.sh alerts` shows the history and what is still waiting; `scripts/admin.sh test-alert` sends one by hand.
+
+Alert text is built on the server from values that were validated when the report was accepted (identifiers, package names, the device name the owner chose). The server knows a check only by its ID, so a push says `screen_lock`, not "Screen lock"; the app has the readable names.
 
 Local notifications raised by the app itself, with no server involved: VPN not active, kill switch off, new app installed, check-in failing for more than 3 hours.
 
@@ -326,13 +352,13 @@ SQLite, one file, in a volume.
 | `enroll_tokens` | Token hash, device name, expiry, used time | After 24 hours |
 | `checkins` | Device, received time, score, payload JSON | After the retention period |
 | `item_state` | Current state of each posture item per device, and since when | Overwritten in place |
-| `known_risky_apps` | Package, access set, first and last seen, per device | 90 days after last seen |
-| `alerts` | Rule, key, severity, text, created, delivered, resolved | After the retention period |
+| `known_risky_apps` | Package, every kind of access seen so far, first and last seen, per device | When not listed in a report for the retention period |
+| `alerts` | Device, rule, key, priority, title and text, created, delivered (and how many tries), resolved | After the retention period |
 | `nonces` | Device, nonce, expiry | After expiry (minutes) |
 | `auth_failures` | Count of refused requests per day, reason and device. The device is left empty when it is unknown, so a stranger cannot fill the table with made-up IDs; the per-address limit bounds how fast it is written | After the retention period |
 | `meta` | Schema version | Never |
 
-A purge job runs hourly and at start-up. The tables `item_state`, `known_risky_apps` and `alerts` are created in M8, with the alert rules that use them. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
+A purge job runs hourly and at start-up. The schema has a version number, stored in `meta`. The tables `item_state`, `known_risky_apps` and `alerts` are version 2; a version 1 database (milestone 7) is upgraded in one transaction when the API first opens it, and a database from a newer version than the program is refused rather than touched. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
 
 ## 8. Android app
 

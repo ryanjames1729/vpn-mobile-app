@@ -141,9 +141,9 @@ services:
       start_period: 30s
       start_interval: 2s
 
-  # The API: enrollment and signed check-ins. Listens on 10.8.0.1:8443 only,
-  # with its own self-signed certificate, which it creates on first start.
-  # No published ports.
+  # The API: enrollment, signed check-ins and the alert rules. Listens on
+  # 10.8.0.1:8443 only, with its own self-signed certificate, which it creates
+  # on first start. No published ports.
   api:
     logging: *logging
     build: ./api
@@ -160,7 +160,10 @@ services:
     command: ["/usr/local/bin/homeshield-api", "serve"]
     environment:
       HS_CHECKIN_INTERVAL_SECONDS: ${HS_CHECKIN_INTERVAL_SECONDS:-3600}
+      HS_MISSED_CHECKIN_SECONDS: ${HS_MISSED_CHECKIN_SECONDS:-43200}
       HS_RETENTION_DAYS: ${HS_RETENTION_DAYS:-90}
+      # May only publish to the alert topic. See the ntfy service below.
+      HS_NTFY_PUBLISH_TOKEN: ${HS_NTFY_PUBLISH_TOKEN:?HS_NTFY_PUBLISH_TOKEN is not set. Run scripts/init.sh}
     volumes:
       - ./common/netns-guard.sh:/hs/netns-guard.sh:ro
       - api-data:/data
@@ -183,10 +186,82 @@ services:
       start_period: 30s
       start_interval: 2s
 
+  # Writes ntfy's configuration, then exits. No network.
+  ntfy-seed:
+    logging: *logging
+    build: ./ntfy
+    image: homeshield/ntfy-seed:local
+    restart: "no"
+    network_mode: none
+    environment:
+      HS_NTFY_OWNER_PASSWORD: ${HS_NTFY_OWNER_PASSWORD:?HS_NTFY_OWNER_PASSWORD is not set. Run scripts/init.sh}
+      HS_NTFY_PUBLISH_TOKEN: ${HS_NTFY_PUBLISH_TOKEN:?HS_NTFY_PUBLISH_TOKEN is not set. Run scripts/init.sh}
+    volumes:
+      - ntfy-conf:/conf
+      - ntfy-data:/data
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+
+  # Push alerts. Listens on 10.8.0.1:2586 (TLS, for the phone and a second
+  # subscriber) and 127.0.0.1:2587 (plain, for the API, which shares this
+  # network). No published ports. Nothing is forwarded to ntfy.sh.
+  ntfy:
+    logging: *logging
+    image: binwiederhier/ntfy:v2.39.0@sha256:0d9454429e6ae94723076da75068319e9ad6a9a0d1a4cf73004ba9f21a48e16d
+    restart: unless-stopped
+    network_mode: service:wireguard
+    depends_on:
+      wireguard:
+        condition: service_healthy
+        restart: true
+      # The API creates the certificate that ntfy serves.
+      api:
+        condition: service_healthy
+      ntfy-seed:
+        condition: service_completed_successfully
+    # The guard restarts this service if the wireguard container, whose
+    # network it shares, is ever replaced underneath it.
+    entrypoint: ["/bin/sh", "/hs/netns-guard.sh"]
+    command: ["ntfy", "serve", "--config", "/etc/ntfy/server.yml"]
+    volumes:
+      - ./common/netns-guard.sh:/hs/netns-guard.sh:ro
+      - ntfy-conf:/etc/ntfy:ro
+      - ntfy-data:/var/lib/ntfy
+      - tls:/tls:ro
+    # Not root (the image's default), no capabilities, nothing writable
+    # except its data volume. The same user as the API, so that it can read
+    # the certificate's key.
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+      # ntfy's user database. Memory-backed on purpose: it is rebuilt from
+      # the configuration at every start. See server/ntfy/server.yml.tmpl.
+      - /run/ntfy:uid=65534,gid=65534,mode=700
+    healthcheck:
+      # Answers on loopback, and the TLS port on the tunnel address is open.
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:2587/v1/health && nc -z 10.8.0.1 2586"]
+      interval: 30s
+      timeout: 5s
+      retries: 2
+      start_period: 30s
+      start_interval: 2s
+
 volumes:
   wireguard:
   adguard-conf:
   adguard-work:
   api-data:
+  ntfy-conf:
+  # ntfy's message cache (12 hours).
+  ntfy-data:
   # The API's certificate and key. Losing this volume means re-enrolling the phone.
   tls:

@@ -7,7 +7,12 @@
 //
 //	hsctl health  -state DIR
 //	hsctl enroll  -state DIR -link 'homeshield://enroll?...'
-//	hsctl checkin -state DIR [-score N] [-replay] [-skew SECONDS] [-tamper]
+//	hsctl checkin -state DIR [-score N] [-items LIST] [-risky LIST] [-replay] [-skew SECONDS] [-tamper]
+//
+// -items is a comma-separated list of id=state:severity, for example
+// "screen_lock=fail:critical,usb_debugging=pass:high". -risky is a
+// comma-separated list of package=kind+kind, for example
+// "com.example.app=accessibility+overlay".
 package main
 
 import (
@@ -28,6 +33,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/auth"
@@ -48,6 +54,8 @@ func main() {
 	dir := flags.String("state", "", "directory holding this test device's key and server details")
 	link := flags.String("link", "", "enrollment link (enroll only)")
 	score := flags.Int("score", 100, "posture score to report (checkin only)")
+	items := flags.String("items", "", "posture items to report, as id=state:severity,... (checkin only)")
+	risky := flags.String("risky", "", "apps to report, as package=kind+kind,... (checkin only)")
 	replay := flags.Bool("replay", false, "send the same signed request twice; succeeds if the second is refused")
 	skew := flags.Int("skew", 0, "shift the timestamp by this many seconds")
 	tamper := flags.Bool("tamper", false, "change the body after signing; succeeds if the request is refused")
@@ -63,7 +71,7 @@ func main() {
 	case "enroll":
 		err = enroll(*dir, *link)
 	case "checkin":
-		err = checkin(*dir, *score, *skew, *replay, *tamper)
+		err = checkin(*dir, *score, *items, *risky, *skew, *replay, *tamper)
 	default:
 		usage()
 	}
@@ -194,7 +202,40 @@ func enroll(dir, link string) error {
 	return os.WriteFile(filepath.Join(dir, "device.json"), stateJSON, 0o600)
 }
 
-func checkin(dir string, score, skew int, replay, tamper bool) error {
+// parseItems reads "id=state:severity,...".
+func parseItems(list string) ([]map[string]string, error) {
+	out := []map[string]string{}
+	for _, entry := range strings.Split(list, ",") {
+		id, rest, ok := strings.Cut(entry, "=")
+		state, severity, ok2 := strings.Cut(rest, ":")
+		if !ok || !ok2 {
+			return nil, fmt.Errorf("-items entry %q is not id=state:severity", entry)
+		}
+		out = append(out, map[string]string{"id": id, "state": state, "severity": severity})
+	}
+	return out, nil
+}
+
+// parseRisky reads "package=kind+kind,...". An entry without "=" is an app
+// with no special access.
+func parseRisky(list string) []map[string]any {
+	out := []map[string]any{}
+	if list == "" {
+		return out
+	}
+	for _, entry := range strings.Split(list, ",") {
+		pkg, kinds, _ := strings.Cut(entry, "=")
+		app := map[string]any{"package": pkg, "access": []string{}, "source": "sideload"}
+		if kinds != "" {
+			app["access"] = strings.Split(kinds, "+")
+			app["access_basis"] = "granted"
+		}
+		out = append(out, app)
+	}
+	return out
+}
+
+func checkin(dir string, score int, itemList, riskyList string, skew int, replay, tamper bool) error {
 	s, key, err := loadState(dir)
 	if err != nil {
 		return err
@@ -203,16 +244,19 @@ func checkin(dir string, score, skew int, replay, tamper bool) error {
 	if score < 100 {
 		state = "fail"
 	}
+	items := []map[string]string{{"id": "usb_debugging", "state": state, "severity": "high"}}
+	if itemList != "" {
+		if items, err = parseItems(itemList); err != nil {
+			return err
+		}
+	}
 	body, err := json.Marshal(map[string]any{
 		"schema":      1,
 		"sent_at":     time.Now().Unix(),
 		"app_version": "0.0.0-hsctl",
 		"android":     map[string]any{"sdk": 37, "security_patch": "2026-12-05"},
-		"posture": map[string]any{
-			"score": score,
-			"items": []map[string]string{{"id": "usb_debugging", "state": state, "severity": "high"}},
-		},
-		"apps": map[string]any{"total": 1, "risky": []any{}},
+		"posture":     map[string]any{"score": score, "items": items},
+		"apps":        map[string]any{"total": 1, "risky": parseRisky(riskyList)},
 	})
 	if err != nil {
 		return err

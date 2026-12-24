@@ -79,8 +79,22 @@ echo "== init and start, default settings"
 scripts/init.sh 127.0.0.1 >/dev/null
 check ".env is readable by its owner only" test "$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)" = 600
 check "init.sh generated the AdGuard password" grep -q '^HS_ADGUARD_PASSWORD=.\{32\}$' .env
+check "init.sh generated the ntfy password" grep -q '^HS_NTFY_OWNER_PASSWORD=[0-9a-f]\{32\}$' .env
+check "init.sh generated the ntfy publish token in ntfy's format" grep -q '^HS_NTFY_PUBLISH_TOKEN=tk_[0-9a-f]\{29\}$' .env
+secrets_before="$(grep -c '^HS_[A-Z_]*=' .env)"
 scripts/init.sh >/dev/null
 check "running init.sh again keeps one password" test "$(grep -c '^HS_ADGUARD_PASSWORD=' .env)" = 1
+check "running init.sh again adds nothing" test "$(grep -c '^HS_[A-Z_]*=' .env)" = "$secrets_before"
+# An .env from before ntfy existed: init.sh adds what is missing and keeps the rest.
+adguard_before="$(grep '^HS_ADGUARD_PASSWORD=' .env)"
+grep -v '^HS_NTFY_' .env >.env.old && mv .env.old .env
+scripts/init.sh >/dev/null
+if grep -q '^HS_NTFY_OWNER_PASSWORD=.' .env && grep -q '^HS_NTFY_PUBLISH_TOKEN=tk_' .env && [[ "$(grep '^HS_ADGUARD_PASSWORD=' .env)" == "$adguard_before" ]]; then
+  ok "init.sh adds the ntfy secrets to an older .env and keeps the others"
+else
+  bad "init.sh adds the ntfy secrets to an older .env and keeps the others"
+fi
+check ".env is still readable by its owner only" test "$(stat -c '%a' .env 2>/dev/null || stat -f '%Lp' .env)" = 600
 if [[ -n "${HS_TEST_SKIP_BUILD:-}" ]]; then
   docker compose --progress quiet up --detach --wait
 else
@@ -96,6 +110,28 @@ else
   bad "enroll.sh gives a link to the API's tunnel address"
 fi
 check "admin.sh lists devices (none yet)" bash -c 'scripts/admin.sh devices | grep -q "^ID "'
+check "ntfy is healthy" test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose ps -q ntfy)")" = healthy
+# With the generated secrets, an alert goes from the API's database to ntfy
+# and can be read back with the owner's password, as the phone will read it.
+check "admin.sh test-alert stores a test alert" scripts/admin.sh test-alert
+owner_basic="$(printf 'owner:%s' "$(sed -n 's/^HS_NTFY_OWNER_PASSWORD=//p' .env)" | base64 | tr -d '\n')"
+pushed=""
+for _ in $(seq 1 15); do
+  # Read inside the ntfy container, on its loopback port. (That the same
+  # works over TLS through the tunnel is integration.sh's job.) The
+  # credentials go in on standard input, so they are not in this machine's
+  # process list.
+  # shellcheck disable=SC2016 # this small script runs inside the container
+  on_topic="$(printf '%s\n' "$owner_basic" |
+    docker compose exec -T ntfy sh -c 'read -r auth; wget -q -O - --header "Authorization: Basic $auth" "http://127.0.0.1:2587/hs-alerts/json?poll=1"' 2>/dev/null || true)"
+  if grep -q '"title":"homeshield test alert"' <<<"$on_topic"; then
+    pushed=1
+    break
+  fi
+  sleep 2
+done
+if [[ -n "$pushed" ]]; then ok "the test alert can be read from the ntfy topic with the owner's password"; else bad "the test alert can be read from the ntfy topic with the owner's password"; fi
+check "admin.sh alerts shows it as pushed" bash -c 'scripts/admin.sh alerts | grep "homeshield test alert" | grep -vq waiting'
 published="$(docker compose ps --format '{{.Ports}}' | grep -o '[0-9]*/[a-z]*' | sort -u | tr '\n' ' ')"
 if [[ "$published" == "51820/udp " ]]; then ok "the only published port is 51820/udp"; else bad "the only published port is 51820/udp (got \"$published\")"; fi
 check "the upstream in use is the encrypted default" \

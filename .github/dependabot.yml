@@ -24,6 +24,7 @@ updates:
       - /server/wireguard
       - /server/adguard
       - /server/api
+      - /server/ntfy
       - /server/test
     schedule:
       interval: weekly
@@ -38,7 +39,7 @@ updates:
     commit-message:
       prefix: server
 
-  # Images pulled as they are, pinned by digest in compose.yaml (AdGuard Home).
+  # Images pulled as they are, pinned by digest in compose.yaml (AdGuard Home, ntfy).
   - package-ecosystem: docker-compose
     directory: /server
     schedule:

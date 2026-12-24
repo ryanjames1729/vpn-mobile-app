@@ -11,6 +11,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/alerts"
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/auth"
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/store"
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/tlscert"
@@ -21,8 +22,13 @@ const adminUsage = `admin commands:
   pin                         print the server certificate's pin and fingerprint
   devices                     list enrolled devices
   revoke <device-id>          revoke a device; its check-ins are refused from then on
+  alerts                      list the newest alerts and whether each was pushed
+  test-alert                  raise a test alert, to check that pushes arrive
   failures                    show counts of refused requests, by day and reason
   purge                       delete data past its retention period now`
+
+// alertsListed is how many alerts "admin alerts" shows.
+const alertsListed = 50
 
 // tokenTTL is how long an enrollment link stays usable.
 const tokenTTL = 15 * time.Minute
@@ -45,7 +51,11 @@ func admin(cfg config, args []string, out io.Writer) error {
 			return err
 		}
 		fingerprint, _ := tlscert.Fingerprint(pin)
-		fmt.Fprintf(out, "pin: %s\nfingerprint: %s\n", pin, fingerprint)
+		certHash, err := tlscert.CertSHA256(cfg.tlsDir)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "pin: %s\nfingerprint: %s\ncertificate sha256: %s\n", pin, fingerprint, certHash)
 		return nil
 	}
 
@@ -115,6 +125,48 @@ func admin(cfg config, args []string, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintln(out, "revoked", args[1])
+		return nil
+
+	case args[0] == "alerts" && len(args) == 1:
+		list, err := db.Alerts(ctx, alertsListed)
+		if err != nil {
+			return err
+		}
+		names := map[string]string{}
+		devices, err := db.Devices(ctx)
+		if err != nil {
+			return err
+		}
+		for _, d := range devices {
+			names[d.ID] = d.Name
+		}
+		w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "RAISED\tDEVICE\tRULE\tPRIORITY\tPUSHED\tSTATE\tTITLE")
+		for _, a := range list {
+			device := names[a.DeviceID]
+			if device == "" {
+				device = "-"
+			}
+			pushed := stamp(a.DeliveredAt)
+			if a.DeliveredAt == nil {
+				pushed = fmt.Sprintf("waiting (%d tries)", a.Attempts)
+			}
+			state := "note"
+			switch {
+			case a.ResolvedAt == nil:
+				state = "open"
+			case !a.ResolvedAt.Equal(a.CreatedAt):
+				state = "ended " + stamp(a.ResolvedAt)
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%d\t%s\t%s\t%s\n", stamp(&a.CreatedAt), device, a.Rule, a.Priority, pushed, state, a.Title)
+		}
+		return w.Flush()
+
+	case args[0] == "test-alert" && len(args) == 1:
+		if err := db.AddAlert(ctx, alerts.Test(now), now); err != nil {
+			return err
+		}
+		fmt.Fprintln(out, "test alert stored; the server pushes it within a few seconds. See: admin alerts")
 		return nil
 
 	case args[0] == "failures" && len(args) == 1:

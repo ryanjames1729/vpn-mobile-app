@@ -68,3 +68,10 @@ If any of these are asked for, the answer is that they need OS-level changes.
 - Security and network logging fail if any other user or profile is unaffiliated. Do not create a Private Space on the phone before testing.
 - Embedding the WireGuard tunnel library replaces the official WireGuard app as the VPN; Android allows one active VPN.
 - Developer verification: consider a free limited-distribution account once Google publishes a US enforcement date.
+
+2026-12-24, M8 (alerts):
+
+- An alert when the server itself is down. Nothing outside the server watches it, so a dead server sends no alerts at all. Needs something off the server: an external uptime check, or the second receiver noticing that a daily heartbeat alert did not come.
+- A command to change the AdGuard Home admin password. AdGuard Home has no page for it; today it means editing its configuration file by hand.
+- Alerts on repeated authentication failures (many bad signatures for a known device). They are counted and listed, but do not page in v1.
+

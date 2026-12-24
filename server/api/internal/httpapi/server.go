@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/alerts"
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/auth"
 	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/store"
 )
@@ -28,7 +29,7 @@ type Store interface {
 	TokenDeviceName(ctx context.Context, hash []byte, now time.Time) (string, error)
 	Enroll(ctx context.Context, tokenHash []byte, deviceID string, publicKey []byte, attestationJSON, from string, now time.Time) (store.Device, error)
 	Device(ctx context.Context, id string) (store.Device, error)
-	RecordCheckin(ctx context.Context, deviceID, nonce string, nonceExpires time.Time, score int, payload string, now time.Time) error
+	RecordCheckin(ctx context.Context, deviceID, nonce string, nonceExpires time.Time, report alerts.Report, payload string, now time.Time) (alertsRaised int, err error)
 	CountFailure(ctx context.Context, reason, deviceID string, now time.Time) error
 }
 
@@ -46,7 +47,10 @@ type Config struct {
 	// DeviceLimiter bounds, per device, how many authenticated reports are
 	// stored, so a looping client cannot fill the disk.
 	DeviceLimiter *RateLimiter
-	Log           *slog.Logger
+	// AlertsRaised is called after a request stored new alerts, so that
+	// they are pushed at once instead of at the next timer tick. May be nil.
+	AlertsRaised func()
+	Log          *slog.Logger
 }
 
 type api struct {
@@ -252,12 +256,19 @@ func (a *api) enroll(c call) outcome {
 		return a.tokenRefused(c, err)
 	}
 	a.Log.Info("device enrolled", "device", device.ID, "name", device.Name, "source", c.from)
+	a.alertsRaised()
 	writeJSON(c.w, http.StatusOK, map[string]any{
 		"device_id":        device.ID,
 		"server_time":      now.Unix(),
 		"interval_seconds": int64(a.Interval / time.Second),
 	})
 	return outcome{status: http.StatusOK, deviceID: device.ID}
+}
+
+func (a *api) alertsRaised() {
+	if a.AlertsRaised != nil {
+		a.AlertsRaised()
+	}
 }
 
 // tokenRefused answers for a token that cannot be used. A token that was
@@ -314,7 +325,7 @@ func (a *api) checkin(c call) outcome {
 	}
 	// The nonce is remembered for longer than its timestamp is acceptable.
 	nonceExpires := time.Unix(headers.Timestamp, 0).Add(auth.MaxSkew + NonceMargin)
-	err = a.Store.RecordCheckin(ctx, device.ID, headers.Nonce, nonceExpires, *report.Posture.Score, string(c.body), now)
+	raised, err := a.Store.RecordCheckin(ctx, device.ID, headers.Nonce, nonceExpires, report.ForAlerts(), string(c.body), now)
 	switch {
 	case errors.Is(err, store.ErrReplay):
 		return a.deny(c, reasonReplay, device.ID, false)
@@ -322,6 +333,9 @@ func (a *api) checkin(c call) outcome {
 		return a.deny(c, reasonRevoked, device.ID, false)
 	case err != nil:
 		return a.serverError(c, err, device.ID)
+	}
+	if raised > 0 {
+		a.alertsRaised()
 	}
 	writeJSON(c.w, http.StatusOK, map[string]any{
 		"server_time":      now.Unix(),

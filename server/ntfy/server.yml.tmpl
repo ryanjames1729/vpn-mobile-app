@@ -1,0 +1,56 @@
+# ntfy configuration for homeshield. See docs/ARCHITECTURE.md section 2.7.
+#
+# This file is written by the ntfy-seed container at every start, from
+# server/ntfy/server.yml.tmpl and the values in server/.env. Changes made
+# here by hand are overwritten.
+
+# For the phone and the second subscriber: TLS, on the tunnel address only,
+# with the same certificate and key as the API.
+listen-https: "10.8.0.1:2586"
+cert-file: "/tls/server.crt"
+key-file: "/tls/server.key"
+
+# For the API, which shares this network: plain HTTP on loopback only.
+listen-http: "127.0.0.1:2587"
+
+# Messages are kept 12 hours, so a subscriber that was offline catches up.
+cache-file: "/var/lib/ntfy/cache.db"
+cache-duration: "12h"
+
+# Nobody may read or write anything unless a line below allows it.
+#
+# The user database is kept in memory-backed storage and so is built again
+# from this file at every start. ntfy lets a user who knows the password
+# create access tokens for itself; kept on disk, such a token would go on
+# working after the password was changed. This way, changing the password
+# and restarting ntfy shuts out everyone who knew the old one.
+auth-file: "/run/ntfy/auth.db"
+auth-default-access: "deny-all"
+
+# Two users, fixed here. Neither is an admin; nobody can sign up.
+#   api:   the homeshield API. Publishes with the token below. Its password
+#          is random, made new at every start and kept nowhere.
+#   owner: you. Reads with the password HS_NTFY_OWNER_PASSWORD from .env.
+auth-users:
+  - "api:@API_HASH@:user"
+  - "owner:@OWNER_HASH@:user"
+auth-access:
+  - "api:hs-alerts:write-only"
+  - "owner:hs-alerts:read-only"
+auth-tokens:
+  - "api:@PUBLISH_TOKEN@:homeshield-api"
+
+# The web page stays on, so that a laptop on the tunnel can subscribe in a
+# browser; it asks for the user and password when the topic is added. The
+# page's own account screens are off, and nobody can create an account.
+enable-login: false
+enable-signup: false
+
+# The API is not rate-limited: after an outage it sends what has queued up.
+visitor-request-limit-exempt-hosts: "127.0.0.1"
+
+# Not set, on purpose:
+#   upstream-base-url      nothing is ever forwarded to ntfy.sh
+#   attachment-cache-dir   no attachments
+#   web-push-*             no browser push through third parties
+#   smtp-*, twilio-*       no e-mail or phone calls

@@ -21,11 +21,14 @@ services:
   # its upstream resolver and its blocklist at fakes served by the "internet"
   # container, so the test needs no internet and knows the answers in advance.
 
-  # Stands in for ntfy, which does not exist yet: listeners inside the
-  # wireguard container's network, on the port ntfy will use (2586), plus one
-  # port (9999) and ntfy's internal port (2587) that no rule allows. They
-  # listen on every address, so they also show what the firewall does for a
-  # service that fails to bind to the tunnel address only.
+  # Listeners inside the wireguard container's network that should not be
+  # there, to show what the firewall does when a service is bound too widely:
+  #   9999 (TCP and UDP) on every address: a port no rule allows
+  #   2587 on the tunnel address: ntfy's internal port, were it bound there
+  #        instead of on loopback
+  #   2586 on the server's two public-side addresses: ntfy's port, were it
+  #        bound there as well as on the tunnel address
+  # The real ntfy holds 10.8.0.1:2586 and 127.0.0.1:2587.
   services:
     build: ./test
     image: homeshield/test-tools:local
@@ -39,10 +42,11 @@ services:
       - sh
       - -c
       - |
-        for port in 2586 2587 9999; do
-          ncat -lk -p "$$port" --sh-exec "echo tcp-$$port" &
-        done
+        ncat -lk -p 9999 --sh-exec "echo tcp-9999" &
         ncat -luk -p 9999 --sh-exec "echo udp-9999" &
+        ncat -lk 10.8.0.1 2587 --sh-exec "echo tcp-2587" &
+        ncat -lk 198.18.0.2 2586 --sh-exec "echo tcp-2586" &
+        ncat -lk 198.18.1.2 2586 --sh-exec "echo tcp-2586" &
         wait
 
   internet:

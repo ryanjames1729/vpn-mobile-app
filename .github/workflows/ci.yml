@@ -119,7 +119,7 @@ jobs:
         run: go test -mod=readonly -race ./...
 
   server:
-    name: Server tunnel, firewall, DNS and API (${{ matrix.mode }} WireGuard, ${{ matrix.arch }})
+    name: Server tunnel, firewall, DNS, API and alerts (${{ matrix.mode }} WireGuard, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -142,7 +142,7 @@ jobs:
         if: matrix.mode == 'kernel'
         run: sudo modprobe wireguard
 
-      - name: Build the images and test the tunnel, firewall, DNS and API
+      - name: Build the images and test the tunnel, firewall, DNS, API and alerts
         env:
           HS_TEST_MODE: ${{ matrix.mode }}
         run: server/test/integration.sh "$HS_TEST_MODE"

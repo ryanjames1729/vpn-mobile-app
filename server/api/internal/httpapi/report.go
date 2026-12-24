@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+
+	"github.com/ryanjames1729/vpn-mobile-app/server/api/internal/alerts"
 )
 
 // Report is the check-in payload, docs/ARCHITECTURE.md section 5.1. Only the
@@ -109,4 +111,16 @@ func ParseReport(body []byte) (Report, error) {
 		}
 	}
 	return r, nil
+}
+
+// ForAlerts returns the part of a validated report the alert rules look at.
+func (r Report) ForAlerts() alerts.Report {
+	out := alerts.Report{Score: *r.Posture.Score}
+	for _, item := range r.Posture.Items {
+		out.Items = append(out.Items, alerts.Item{ID: item.ID, State: item.State, Severity: item.Severity})
+	}
+	for _, app := range r.Apps.Risky {
+		out.Apps = append(out.Apps, alerts.App{Package: app.Package, Access: app.Access, Source: app.Source})
+	}
+	return out
 }

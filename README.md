@@ -4,7 +4,7 @@ A personal, self-hosted security suite for one Android phone: a home server (Wir
 
 It layers on top of Android's own protections. It does not replace them, and it does not pretend to do things only the operating system can do.
 
-**Status:** design complete, no code yet. See [PLAN.md](PLAN.md) for milestones.
+**Status:** in progress. The server (tunnel, DNS, API, alerts) is built and tested; the Android app can run diagnostics and does not yet enroll or report. See [PLAN.md](PLAN.md) for the milestones and what has been checked.
 
 ## Layout
 

@@ -35,6 +35,6 @@ func Once(ctx context.Context, p Purger, retention time.Duration, now time.Time,
 		return
 	}
 	if result.Total() > 0 {
-		log.Info("purged", "checkins", result.Checkins, "tokens", result.Tokens, "nonces", result.Nonces, "failures", result.Failures)
+		log.Info("purged", "checkins", result.Checkins, "tokens", result.Tokens, "nonces", result.Nonces, "failures", result.Failures, "alerts", result.Alerts, "apps", result.Apps)
 	}
 }

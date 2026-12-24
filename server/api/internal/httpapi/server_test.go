@@ -32,6 +32,7 @@ type world struct {
 	handler http.Handler
 	now     time.Time
 	logs    *bytes.Buffer
+	wakes   int // how often the handler said "new alerts are stored"
 }
 
 func newWorld(t *testing.T) *world {
@@ -54,6 +55,7 @@ func (w *world) limits(failures, perDevice *RateLimiter) {
 		Interval:       time.Hour,
 		FailureLimiter: failures,
 		DeviceLimiter:  perDevice,
+		AlertsRaised:   func() { w.wakes++ },
 		Log:            slog.New(slog.NewJSONHandler(w.logs, nil)),
 	})
 }
@@ -663,5 +665,79 @@ func TestLogsCarryNoBodiesOrSecrets(t *testing.T) {
 		if !strings.Contains(logs, expected) {
 			t.Errorf("the log lacks %s:\n%s", expected, logs)
 		}
+	}
+}
+
+// posture builds a report with one critical check in the given state.
+func posture(score int, lockState string, risky string) []byte {
+	return []byte(`{"schema":1,"sent_at":1798000000,"app_version":"0.1.0",` +
+		`"posture":{"score":` + strconv.Itoa(score) + `,"items":[{"id":"screen_lock","state":"` + lockState + `","severity":"critical"}]},` +
+		`"apps":{"total":10,"risky":[` + risky + `]}}`)
+}
+
+func (w *world) alerts() []store.StoredAlert {
+	w.t.Helper()
+	list, err := w.store.Alerts(ctx, 100)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return list
+}
+
+func TestCheckinsRaiseAlertsAndWakeDelivery(t *testing.T) {
+	w := newWorld(t)
+	id, key := w.enroll()
+	if list := w.alerts(); len(list) != 1 || list[0].Rule != "device_event" || !strings.Contains(list[0].Body, "192.0.2.1") {
+		t.Fatalf("enrollment must store an alert that says where it came from: %+v", list)
+	}
+	if w.wakes != 1 {
+		t.Fatalf("enrollment woke delivery %d times, want 1", w.wakes)
+	}
+	send := func(body []byte) {
+		t.Helper()
+		w.now = w.now.Add(time.Hour)
+		if status, reply := w.send(request{path: "/v1/checkin", deviceID: id, key: key, body: body}); status != 200 {
+			t.Fatalf("check-in: %d %v", status, reply)
+		}
+	}
+
+	// A healthy first report and an unchanged second one: nothing new.
+	send(posture(100, "pass", ""))
+	send(posture(100, "pass", ""))
+	if len(w.alerts()) != 1 || w.wakes != 1 {
+		t.Fatalf("healthy reports raised alerts: %d alerts, %d wakes", len(w.alerts()), w.wakes)
+	}
+
+	// The lock screen goes, and an app with accessibility access appears.
+	send(posture(55, "fail", `{"package":"com.example.spy","access":["accessibility"],"access_basis":"granted","source":"sideload"}`))
+	list := w.alerts()
+	if len(list) != 3 || w.wakes != 2 {
+		t.Fatalf("a degraded report: %d alerts, %d wakes; want 3 and 2", len(list), w.wakes)
+	}
+	if list[1].Rule != "posture_drop" || list[1].Priority != 5 || list[1].Title != "pixel: screen_lock now fails" {
+		t.Errorf("posture alert: %+v", list[1])
+	}
+	if list[0].Rule != "risky_app_new" || !strings.Contains(list[0].Body, "com.example.spy") {
+		t.Errorf("app alert: %+v", list[0])
+	}
+
+	// The same degraded report again: told once, not once per check-in.
+	send(posture(55, "fail", `{"package":"com.example.spy","access":["accessibility"],"access_basis":"granted","source":"sideload"}`))
+	if len(w.alerts()) != 3 || w.wakes != 2 {
+		t.Fatalf("a repeated report raised more: %d alerts, %d wakes", len(w.alerts()), w.wakes)
+	}
+
+	// A refused request raises nothing, whatever it says.
+	w.now = w.now.Add(time.Hour)
+	status, reply := w.send(request{path: "/v1/checkin", deviceID: id, key: newKey(t), body: posture(100, "pass", "")})
+	w.refused("wrong key", status, reply)
+	if len(w.alerts()) != 3 || w.wakes != 2 {
+		t.Fatalf("a refused request raised alerts: %d alerts, %d wakes", len(w.alerts()), w.wakes)
+	}
+
+	send(posture(100, "pass", ""))
+	list = w.alerts()
+	if len(list) != 4 || list[0].Title != "pixel: screen_lock recovered" || list[0].Priority != 2 || w.wakes != 3 {
+		t.Fatalf("recovery: %d alerts, newest %+v, %d wakes", len(list), list[0], w.wakes)
 	}
 }

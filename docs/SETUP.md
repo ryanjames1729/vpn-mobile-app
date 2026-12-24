@@ -3,7 +3,7 @@
 This guide grows with each milestone. It has two parts so far:
 
 - **Part A, the Android app** (sections 1 to 7): the signing key, making a release, installing it, running Diagnostics.
-- **Part B, the server on Oracle Cloud** (sections 8 to 13): the interim server, connecting the phone, and checking it. The MacBook section arrives with milestone M12.
+- **Part B, the server on Oracle Cloud** (sections 8 to 15): the interim server, connecting the phone, checking it, alerts, and what to do if the phone is lost. The MacBook section arrives with milestone M12.
 
 The two parts do not depend on each other; do them in either order.
 
@@ -250,7 +250,7 @@ git clone https://github.com/ryanjames1729/vpn-mobile-app.git homeshield
 cd homeshield/server
 ```
 
-Create the settings file, giving it the VM's public IP address. This also generates the AdGuard Home admin password:
+Create the settings file, giving it the VM's public IP address. This also generates the server's passwords (AdGuard Home's admin page, and reading alerts):
 
 ```bash
 scripts/init.sh YOUR_VM_IP
@@ -270,7 +270,7 @@ scripts/doctor.sh
 
 Every line should start with `ok`, and it should end with `No problems found`. A `note` line saying there are no peers yet is expected. If WireGuard is reported as running in userspace, the `modprobe` step above was missed; run it, then `docker compose restart wireguard`.
 
-(SCOPE.md's acceptance check 1 says "copy `.env.example` to `.env`". `init.sh` now does that for you and adds the generated password.)
+(SCOPE.md's acceptance check 1 says "copy `.env.example` to `.env`". `init.sh` now does that for you and adds the generated passwords.)
 
 ## 11. Connect the phone
 
@@ -316,7 +316,7 @@ Save it in your password manager and clear the terminal. The page is plain `http
 | 4c | The admin page is closed from outside | Same computer: `curl -m 5 http://YOUR_VM_IP:3000` | Fails or times out |
 | 4d | The kill switch holds | On the phone, switch the tunnel off inside the WireGuard app, then open a web page | The page does not load; switch the tunnel back on |
 
-The API and ntfy (ports 8443 and 2586) do not exist yet. Check 4a already shows nothing answers there; the "requests to the API and ntfy fail" half of check 4 is repeated when they are added.
+The API and ntfy (ports 8443 and 2586) are part of the server now. Check 4a covers them: neither port may show as open from outside. From the same outside computer, `curl -m 5 -k https://YOUR_VM_IP:8443/healthz` and `curl -m 5 -k https://YOUR_VM_IP:2586/v1/health` must both fail or time out.
 
 Two more things to try, both open questions from the build:
 
@@ -332,15 +332,17 @@ All from `homeshield/server` on the VM.
 | Health check | `scripts/doctor.sh` |
 | List devices | `scripts/list-peers.sh` |
 | Add a device | `scripts/add-peer.sh NAME --qr-only` |
-| **Phone lost or stolen** | Log in to the VM from any computer that has the SSH key and run `scripts/remove-peer.sh phone`. The phone can no longer connect from that moment |
+| **Phone lost or stolen** | Section 15 |
 | Enrolled phones and their last report | `scripts/admin.sh devices` (empty until the app can enroll, in a later release) |
+| Alerts raised, and whether each was pushed | `scripts/admin.sh alerts` |
+| Send a test alert | `scripts/admin.sh test-alert` |
 | Requests the API refused | `scripts/admin.sh failures` |
-| Update to the newest code | `git pull`, then `docker compose up -d --build`, then `scripts/doctor.sh` |
+| Update to the newest code | `git pull`, then `scripts/init.sh` (adds any setting a newer version needs; keeps the rest), then `docker compose up -d --build`, then `scripts/doctor.sh` |
 | Stop everything | `docker compose down` (keeps keys and settings) |
 
 **After a reboot** the containers start by themselves. Run `scripts/doctor.sh` if in doubt.
 
-**If Oracle reclaims the VM.** Oracle may reclaim free VMs it considers idle, and a quiet VPN server looks idle. You lose the server's keys, AdGuard's settings and its query log, and the API's certificate and stored reports; nothing on the phone. Rebuilding is sections 8.2 to 11 again and takes about fifteen minutes; the phone needs the new QR code. Until then the phone has no internet while "Block connections without VPN" is on; turn that off to get by. Converting the Oracle account to Pay As You Go is reported to stop reclamation while free resources stay free, but it attaches real billing to the account. That is your call; this guide does not assume it.
+**If Oracle reclaims the VM.** Oracle may reclaim free VMs it considers idle, and a quiet VPN server looks idle. You lose the server's keys, AdGuard's settings and its query log, and the API's certificate, stored reports and alert history; nothing on the phone. Rebuilding is sections 8.2 to 11 again and takes about fifteen minutes; the phone needs the new QR code. Until then the phone has no internet while "Block connections without VPN" is on; turn that off to get by. Converting the Oracle account to Pay As You Go is reported to stop reclamation while free resources stay free, but it attaches real billing to the account. That is your call; this guide does not assume it.
 
 **While it is on Oracle, your traffic leaves from a datacenter address.** Some sites will show CAPTCHAs or refuse to load. That goes away when the server moves home.
 
@@ -373,3 +375,136 @@ sudo iptables -t nat -S | grep -n 51820
 2. The outbound data allowance and the idle-instance wording from the Oracle console (section 8.2).
 3. Anything in the Oracle steps (8.2, 8.3) that did not match what you saw.
 4. The full `scripts/doctor.sh` output. It contains no secrets.
+
+## 14. Alerts (milestone M8)
+
+The server now raises alerts and pushes them through its own ntfy service. Until the homeshield app can enroll (milestone M11) the only alerts are the ones you send by hand, which is enough to set up and test both receivers.
+
+If the server was set up before this milestone, update it first (the last row of the table in section 13). `scripts/init.sh` adds the two new ntfy values to your `.env` and leaves the rest alone.
+
+You need two things from the VM. Show them, save the password in your password manager, then clear the terminal (`clear`):
+
+```bash
+scripts/admin.sh pin
+```
+
+```bash
+grep HS_NTFY_OWNER_PASSWORD .env
+```
+
+From the first command you want the line `certificate sha256:`. It is not secret. The password is: anyone with it who is also on your tunnel can read your alerts (they cannot send any).
+
+### 14.1 The ntfy app on the phone (app steps from ntfy's documentation, not tested here)
+
+1. Install **ntfy** from the Play Store (developer: Philipp C. Heckel).
+2. With the tunnel on, in ntfy: **Settings**, **Manage users**, add a user. Service URL `https://10.8.0.1:2586`, username `owner`, the password from above.
+3. Back on the main screen tap **+**. Topic name `hs-alerts`. Turn on **Use another server** and enter `https://10.8.0.1:2586`.
+4. The app warns that the server's certificate is not trusted, and shows it. Compare its SHA-256 fingerprint with the `certificate sha256` line from the VM. Trust it only if they match. (If the app shows no such prompt, add the certificate under Settings, Advanced, Manage certificates instead, and tell me.)
+5. The app keeps a connection open to your server and shows a permanent "listening" notification while it does. That is how alerts arrive at once without Google's push service. If Android asks whether ntfy may ignore battery optimisation, allow it.
+6. Android settings, Notifications, **Sensitive notifications** (or "Notifications on lock screen"): choose to hide sensitive content. Alerts name apps and checks, and should not be readable on a locked phone.
+
+Test it. On the VM:
+
+```bash
+scripts/admin.sh test-alert
+```
+
+A notification titled "homeshield test alert" should arrive within about ten seconds. Then:
+
+```bash
+scripts/admin.sh alerts
+```
+
+The test alert's row should show a time under PUSHED. `waiting` there means the server could not hand it to ntfy; run `scripts/doctor.sh`.
+
+### 14.2 A second receiver (not tested here)
+
+An alert that goes only to the phone is no use when the phone is the thing that is missing. Give a laptop its own way in.
+
+1. On the VM: `scripts/add-peer.sh laptop --config-only` prints a WireGuard configuration. Copy it into the WireGuard app on the laptop (macOS: App Store, "WireGuard"; "Add Empty Tunnel" and paste, or save it as a `.conf` file and import). The same care as the phone's QR code: it holds a private key. Clear the terminal afterwards.
+2. The laptop does not need the tunnel all the time. Switch it on when you want to look.
+3. With the laptop's tunnel on, open `https://10.8.0.1:2586` in a browser. The browser warns about the certificate. Open the certificate details, compare the SHA-256 fingerprint with the `certificate sha256` line, and continue only if they match.
+4. Choose **Subscribe to topic** and enter `hs-alerts`. The page asks for a username and password: `owner` and the same password as on the phone. It then shows every alert of the last 12 hours, so it works as a catch-up view even when it was closed at the time.
+
+Without a browser, this prints the last 12 hours of alerts (it asks for the password):
+
+```bash
+curl -k -u owner "https://10.8.0.1:2586/hs-alerts/json?poll=1"
+```
+
+(`-k` skips the certificate check. That is acceptable here only because the request can travel nowhere but through your own tunnel.)
+
+The full history, 90 days of it, is on the server whatever the receivers saw: `scripts/admin.sh alerts`.
+
+### 14.3 What the alerts mean
+
+| Alert | Meaning | What to do |
+|---|---|---|
+| `NAME: CHECK now fails` | A critical or high check went from passing to failing | Open the homeshield app; it explains the check and links to the setting |
+| `NAME: CHECK recovered` | The same check passes again | Nothing |
+| `NAME: score fell from A to B` | Several smaller checks failed, or could not be read | Open the homeshield app |
+| `NAME: an app to review` / `N apps to review` | An app with sensitive access, or installed from outside the Play Store, is new, or an app gained such access | If you did not install it or grant that, remove the app |
+| `NAME: no check-in for ...` | The phone has not reported for 12 hours. Repeats daily | Phone off, without signal, or the VPN is down? If you do not know where the phone is, section 15 |
+| `NAME is back online` | It reported again | Nothing |
+| `Device enrolled: NAME` | A phone was enrolled with an enrollment link | **If this was not you, someone used your link.** Revoke it: the alert says how |
+| `Device revoked: NAME` | You revoked a device | Nothing |
+
+Limits worth knowing: alerts travel only inside the tunnel, so a phone with the VPN off receives nothing until it is back (ntfy keeps 12 hours for it). And nothing watches the server itself: if the VM is down, there are no alerts at all, including no missed-check-in alert.
+
+### 14.4 Changing the ntfy password
+
+Delete the `HS_NTFY_OWNER_PASSWORD` line from `.env`, then:
+
+```bash
+scripts/init.sh
+```
+
+```bash
+docker compose up -d
+```
+
+```bash
+docker compose restart ntfy
+```
+
+`init.sh` generates a new one. Enter it in the ntfy app (Settings, Manage users) and in the laptop's browser. The restart matters: it is what shuts out anyone who knew the old password.
+
+## 15. If the phone is lost or stolen
+
+Do these in order. The first is Android's own and matters most; homeshield does not lock or wipe a phone.
+
+1. **Lock or erase it with Google.** From any browser, sign in at `android.com/find`, choose the phone, and use **Secure device** (locks it and signs it out of your Google account) or **Erase device**. Erasing is final, and stops you locating it afterwards.
+2. **Cut its way into your server.** From a computer that has the server's SSH key:
+
+```bash
+scripts/remove-peer.sh phone
+```
+
+   From that moment the phone cannot reach the server, your DNS, or the alerts, whatever happens to it.
+
+3. **Refuse its reports.** Find its ID, then revoke it:
+
+```bash
+scripts/admin.sh devices
+```
+
+```bash
+scripts/admin.sh revoke DEVICE_ID
+```
+
+   A "Device revoked" alert confirms it on your second receiver.
+
+4. **Look at what it last said.** `scripts/admin.sh devices` shows when it last reported and its score. `scripts/admin.sh alerts` shows anything that changed before it went quiet.
+5. **Change what the phone knew.** Your Google account password and its sign-in sessions first. Then, before you set up a replacement: the ntfy password (section 14.4). The AdGuard Home password can wait: its page is reachable only through the tunnel, which the lost phone no longer has, and AdGuard Home has no page for changing it.
+6. **Replacement phone.** Section 11 for a new tunnel (`scripts/add-peer.sh phone --qr-only` works again once the old peer is removed), then section 14.1.
+
+What homeshield will not do, and stock Android cannot be made to do by an app: lock the phone at a wrong PIN pattern, wipe it on a duress code, or cut power to its USB port. Those need a different operating system (GrapheneOS).
+
+## What to report back for M8
+
+1. Did the test alert arrive on the phone, and how long after the command?
+2. In step 4 of section 14.1, what did the ntfy app show for the certificate, and did the fingerprint match?
+3. Did it also arrive with the phone locked and idle for ten minutes or more (run `scripts/admin.sh test-alert` again after leaving the phone alone)?
+4. The second receiver: which way did you use (browser or `curl`), and did the alert show?
+5. Anything in the ntfy app's steps that did not match what you saw. They come from ntfy's documentation, not from a phone.
+

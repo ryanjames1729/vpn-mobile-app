@@ -218,7 +218,36 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread. Then a fresh-context opus subagent reviews `internal/auth` only.
 
 ### M8. ntfy and alert rules
-- [ ] Done
+- [x] Built and checked locally (2026-12-24)
+- [ ] Deployed on Oracle, phone and laptop subscribed (your steps: SETUP.md section 14, and "What to report back for M8")
+
+**Checked:**
+- Go tests (63 across 9 packages now, run with the race detector) for every rule, with made-up clocks: baseline on the first report, each state change of a check (14 cases), score drop at 9, 10 and more, new apps and gained access, missed check-in at the threshold, just past it, and its 24-hour repeat, the return note, enrollment and revocation alerts. Also the delivery loop (ntfy down, order kept, retry, nothing sent twice), the watchdog (grace period after start), and the upgrade of a milestone 7 database to schema version 2 with its data kept.
+- **Do the tests really test it?** 60 rules and safeguards were broken one at a time in a scratch copy (a failed check alerting on every report, the enrollment alert leaving out the address, a failed push marked as delivered, and so on). The first pass missed two: one check recovering could have closed another check's alert unnoticed, and a refused token could have been mistaken for a refused message. Both now have tests, and the tests fail for all 60.
+- Integration test, 167 checks, passing locally (userspace WireGuard). New in this milestone: alerts are read from the ntfy topic the way the phone will read them (through the tunnel, over TLS, pinned to the server's key, with the owner's password). A degraded report produces an urgent alert and an app alert, once and not once per check-in; recovery produces a note; a device that stays silent produces a missed-check-in alert, once; with ntfy stopped an alert waits and is pushed when ntfy returns; revoking is announced. Access rules: no reading without the password, the owner cannot publish, the API's token cannot read, nothing reaches any other topic, and ntfy is unreachable from outside the tunnel even with a route and the password.
+- The same integration test run against a deliberately weakened ntfy (open by default, and without the wrapper that restarts it): exactly 9 checks failed, the 6 access checks and the 3 restart checks, and nothing else.
+- The default-settings test (22 checks): `init.sh` generates the ntfy secrets, also into an `.env` from before this milestone, and a test alert goes from the API through ntfy and is read back.
+- The documented way to change the ntfy password, run on a throwaway stack: the old password stops working, the new one works.
+
+**Found while checking, and fixed:**
+- ntfy lets anyone who knows the owner's password create an access token for that user, and the token kept working after the password was changed and ntfy restarted. So "change the ntfy password" in the lost-phone steps would not have shut out someone who knew the old one. ntfy's user database now lives in memory-backed storage and is rebuilt from the configuration at every start; the integration test creates such a token and checks it is dead after a restart.
+- If ntfy refused one message outright, that message would have been retried for ever and held back every alert behind it. A plain stand-in is now pushed in its place.
+- The secret scanner flagged a made-up token in a test file. The test builds it at run time instead; no allowlist entry was added.
+
+**Different from the plan:**
+- The owner reads alerts with a password, not a token, because a password is what the ntfy app asks for. The API still publishes with a token.
+- `server/ntfy/` holds a template and a small seed container instead of a fixed `server.yml`: ntfy wants bcrypt hashes of the passwords in its configuration, and the passwords are generated on the server, so the file has to be written there.
+- A third package, `internal/notify` (the delivery loop), beside `alerts` and `watchdog`.
+- Added `scripts/admin.sh alerts` and `test-alert`, and a "certificate sha256" line in `admin.sh pin` to compare with what the ntfy app shows.
+- Several new apps in one report make one alert, not one each.
+- Size: 9 files added and 27 changed, against 6 files or folders planned. Most of the extra is tests and documentation; the three additions above are the code that was not planned. Said here because it is past double the plan.
+
+**Not tested:** the ntfy app itself (its steps in SETUP.md come from ntfy's documentation), a browser as second receiver, delivery to a phone that is idle or dozing, and anything on Oracle. ntfy's own rate limits were left at their defaults and not exercised.
+
+**Carried forward:**
+- M9: alerts name a check by its ID (`screen_lock`). The app should use the same IDs and show the readable name beside them.
+- M11: the app's enrollment screen should tell the owner to expect the "Device enrolled" alert.
+- M12: a MacBook that sleeps looks, to the watchdog, like a server that was off. The grace period after start covers a restart; sleep needs checking.
 
 **Goal:** the server tells you when something is wrong.
 

@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Integration test for the tunnel, its firewall, DNS and the API. Builds the
+# Integration test for the tunnel, its firewall, DNS, the API and alerts. Builds the
 # real images, puts the wireguard container between fake "internet", "clients"
 # and "lan" networks (see compose.test.yaml), and checks docs/ARCHITECTURE.md
 # section 2.3 from both sides: a client inside the tunnel and a scanner
 # outside it. AdGuard Home is the real one, with a fake upstream and blocklist.
 # The API is the real one, driven by the hsctl test client through the tunnel.
+# ntfy is the real one: alerts are read from its topic the way the phone's
+# ntfy app reads them, through the tunnel, over TLS, with the owner's password.
 #
 # Every "must fail" check has a matching "must work" check against the same
 # target, so a pass cannot come from the target simply being down.
@@ -38,6 +40,14 @@ export HS_DNS_UPSTREAM=198.18.0.10
 export HS_DNS_BOOTSTRAP=198.18.0.10
 export HS_DNS_FALLBACK=
 export HS_DNS_BLOCKLIST_URL=http://198.18.0.10:8081/blocklist.txt
+# ntfy: throwaway credentials. The token is in ntfy's format (tk_ and 29 more).
+NTFY_PASSWORD=test-only-ntfy-password
+NTFY_TOKEN=tk_testonlytestonlytestonlytesto
+export HS_NTFY_OWNER_PASSWORD="$NTFY_PASSWORD"
+export HS_NTFY_PUBLISH_TOKEN="$NTFY_TOKEN"
+# A device that says nothing for 20 seconds counts as silent, so the test
+# does not have to wait 12 hours for a missed-check-in alert.
+export HS_MISSED_CHECKIN_SECONDS=20
 
 SERVER_PUBLIC=198.18.1.2
 SERVER_TUNNEL=10.8.0.1
@@ -62,6 +72,8 @@ cleanup() {
     docker compose logs --no-color --tail 40 adguard-seed adguard 2>/dev/null || true
     echo "--- api container log ---"
     docker compose logs --no-color --tail 40 api 2>/dev/null || true
+    echo "--- ntfy container log ---"
+    docker compose logs --no-color --tail 40 ntfy-seed ntfy 2>/dev/null || true
   fi
   docker compose down --volumes --remove-orphans --timeout 2 >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -180,20 +192,25 @@ if [[ "${handshake:-0}" -gt 0 ]]; then ok "handshake completed"; else bad "hands
 
 echo "== services inside the tunnel"
 expect_reply "tunnel client reaches the API (port 8443)" "200" "$(http_status client1 -k https://$SERVER_TUNNEL:8443/healthz)"
-expect_reply "tunnel client reaches TCP 2586 on the server" "tcp-2586" "$(tcp_reply client1 $SERVER_TUNNEL 2586)"
+expect_reply "tunnel client reaches ntfy (port 2586)" "200" "$(http_status client1 -k https://$SERVER_TUNNEL:2586/v1/health)"
 must_work "tunnel client reaches DNS over TCP (port 53)" tcp_open client1 $SERVER_TUNNEL 53
 must_work "tunnel client reaches the AdGuard admin port (3000)" tcp_open client1 $SERVER_TUNNEL 3000
 expect_silence "tunnel client cannot reach a TCP port that is not listed (9999)" "$(tcp_reply client1 $SERVER_TUNNEL 9999)"
-expect_silence "tunnel client cannot reach ntfy's internal port (2587)" "$(tcp_reply client1 $SERVER_TUNNEL 2587)"
+expect_silence "tunnel client cannot reach ntfy's internal port (2587), even if something listened there" "$(tcp_reply client1 $SERVER_TUNNEL 2587)"
+expect_reply "a listener is really there on 2587 (reached from the server itself)" "tcp-2587" "$(tcp_reply services $SERVER_TUNNEL 2587)"
 expect_silence "tunnel client cannot reach a UDP port that is not listed (9999)" "$(udp_reply client1 $SERVER_TUNNEL 9999)"
 expect_reply "the unlisted listeners are really there (reached from the server itself)" "tcp-9999" "$(tcp_reply services 127.0.0.1 9999)"
 expect_silence "tunnel client cannot reach services on the server's public address" "$(tcp_reply client1 $SERVER_ON_INTERNET 2586)"
+expect_reply "a listener is really there on that address (reached from the server itself)" "tcp-2586" "$(tcp_reply services $SERVER_ON_INTERNET 2586)"
 must_fail "AdGuard does not listen on the server's public address" tcp_open client1 $SERVER_ON_INTERNET 53
 # Asked from inside the server itself, where no firewall rule is in the way:
 # this shows which addresses the API is bound to.
 must_work "the API listens on the tunnel address" tcp_open services $SERVER_TUNNEL 8443
 must_fail "the API does not listen on the server's public addresses" tcp_open services $SERVER_PUBLIC 8443
 must_fail "the API does not listen on the server's internet-side address" tcp_open services $SERVER_ON_INTERNET 8443
+must_work "ntfy's plain port answers on loopback, for the API" inside services curl -sf -m 5 -o /dev/null http://127.0.0.1:2587/v1/health
+must_work "ntfy listens on loopback and the tunnel address, and nowhere else" \
+  bash -c 'docker compose logs --no-color ntfy 2>&1 | grep -q "Listening on 127\.0\.0\.1:2587\[http\] 10\.8\.0\.1:2586\[https\]"'
 
 echo "== DNS through the tunnel"
 expect_reply "a normal name resolves through AdGuard" "203.0.113.80" "$(dns_answer client1 $SERVER_TUNNEL normal.example.test)"
@@ -286,6 +303,138 @@ docker compose up --detach --wait api >/dev/null 2>&1
 expect_reply "the certificate is the same after the API restarts" "$pin_before" "$(scripts/admin.sh pin)"
 must_work "the device is still enrolled after the API restarts" api_as_phone checkin -state /state/phone -score 90
 
+echo "== alerts"
+# Reading the alert topic as the phone's ntfy app does: through the tunnel,
+# over TLS, accepting only the server's own key, with the owner's password.
+pin="$(scripts/admin.sh pin | sed -n 's/^pin: //p')"
+curl_pin="sha256//$(printf '%s' "$pin" | tr '_-' '/+')="
+ntfy_url="https://$SERVER_TUNNEL:2586"
+topic() {
+  inside client1 curl -s -m 10 -k --pinnedpubkey "$curl_pin" -u "owner:$NTFY_PASSWORD" "$ntfy_url/hs-alerts/json?poll=1" 2>/dev/null || true
+}
+# True once a message matching the pattern is on the topic. One message is
+# one line of JSON: ..."title":"...","message":"...","priority":N,...
+on_topic() { # on_topic <seconds to wait> <grep -E pattern>
+  local deadline=$((SECONDS + $1))
+  while ((SECONDS < deadline)); do
+    if grep -Eq -- "$2" <<<"$(topic)"; then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+ntfy_status() { # ntfy_status <curl arguments...>
+  http_status client1 -k --pinnedpubkey "$curl_pin" "$@"
+}
+
+expect_reply "ntfy serves the key the phone has pinned for the API" "200" "$(ntfy_status "$ntfy_url/v1/health")"
+expect_reply "a client pinned to another key refuses ntfy" "000" \
+  "$(http_status client1 -k --pinnedpubkey "sha256//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" "$ntfy_url/v1/health")"
+if grep -Eq '^certificate sha256: ([0-9A-F]{2}:){31}[0-9A-F]{2}$' <<<"$(scripts/admin.sh pin)"; then
+  ok "admin.sh pin prints the certificate fingerprint the ntfy app shows"
+else
+  bad "admin.sh pin prints the certificate fingerprint the ntfy app shows"
+fi
+
+expect_reply "the owner can read the alert topic" "200" "$(ntfy_status -u "owner:$NTFY_PASSWORD" "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "reading the topic without a password is refused" "403" "$(ntfy_status "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "reading the topic with a wrong password is refused" "401" "$(ntfy_status -u "owner:wrong-password" "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "the owner cannot publish to the topic" "403" "$(ntfy_status -u "owner:$NTFY_PASSWORD" -d forged "$ntfy_url/hs-alerts")"
+expect_reply "nobody can publish without credentials" "403" "$(ntfy_status -d forged "$ntfy_url/hs-alerts")"
+expect_reply "the owner cannot read any other topic" "403" "$(ntfy_status -u "owner:$NTFY_PASSWORD" "$ntfy_url/other/json?poll=1")"
+expect_reply "the API's token cannot read the topic" "403" "$(ntfy_status -H "Authorization: Bearer $NTFY_TOKEN" "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "the API's token cannot publish to any other topic" "403" "$(ntfy_status -H "Authorization: Bearer $NTFY_TOKEN" -d x "$ntfy_url/other")"
+expect_reply "nothing forged reached the topic" "0" "$(topic | grep -c forged || true)"
+
+if on_topic 20 '"title":"Device enrolled: phone","message":"A device named phone enrolled from 10\.8\.0\.2 at '; then
+  ok "enrolling raised an alert that names the device and its tunnel address"
+else
+  bad "enrolling raised an alert that names the device and its tunnel address"
+fi
+
+# A healthy report, then one where the lock screen is gone and an app with
+# accessibility access has appeared.
+must_work "the phone sends a healthy report" \
+  api_as_phone checkin -state /state/phone -score 100 -items screen_lock=pass:critical,usb_debugging=pass:high
+degraded=(checkin -state /state/phone -score 55 -items "screen_lock=fail:critical,usb_debugging=pass:high" -risky com.example.spy=accessibility)
+must_work "the phone sends a degraded report" api_as_phone "${degraded[@]}"
+if on_topic 20 '"title":"phone: screen_lock now fails","message":"[^"]*Score: 55, was 100\.","priority":5'; then
+  ok "the failed critical check arrives on the topic as an urgent alert"
+else
+  bad "the failed critical check arrives on the topic as an urgent alert"
+fi
+if on_topic 20 '"title":"phone: an app to review","message":"com\.example\.spy \(new, from sideload\) has: accessibility","priority":4'; then
+  ok "the new app with accessibility access arrives on the topic"
+else
+  bad "the new app with accessibility access arrives on the topic"
+fi
+must_work "the phone sends the same degraded report again" api_as_phone "${degraded[@]}"
+sleep 3
+expect_reply "the alert is sent once, not once per check-in" "1" "$(topic | grep -c '"title":"phone: screen_lock now fails"' || true)"
+expect_reply "the app alert is sent once too" "1" "$(topic | grep -c '"title":"phone: an app to review"' || true)"
+must_work "the phone sends a healthy report again" \
+  api_as_phone checkin -state /state/phone -score 100 -items screen_lock=pass:critical,usb_debugging=pass:high
+if on_topic 20 '"title":"phone: screen_lock recovered","message":"[^"]*","priority":2'; then
+  ok "the recovery arrives as a low-priority note"
+else
+  bad "the recovery arrives as a low-priority note"
+fi
+
+# A second device enrolls and then says nothing.
+quiet_link="$(scripts/enroll.sh quiet --link-only)"
+must_work "a second device enrolls" api_as_phone enroll -state /state/quiet -link "$quiet_link"
+if on_topic 90 '"title":"quiet: no check-in for [0-9]+ seconds","message":"quiet enrolled at [^"]* and has not reported since\.'; then
+  ok "a device that stays silent raises a missed-check-in alert"
+else
+  bad "a device that stays silent raises a missed-check-in alert"
+fi
+sleep 6
+expect_reply "the missed-check-in alert is raised once, not on every pass of the watchdog" "1" "$(topic | grep -c '"title":"quiet: no check-in for' || true)"
+must_work "the silent device reports" api_as_phone checkin -state /state/quiet -score 100
+if on_topic 20 '"title":"quiet is back online"'; then ok "its return arrives as a note"; else bad "its return arrives as a note"; fi
+
+# ntfy lets someone who knows the owner's password create an access token.
+# Such a token must not outlive a restart of ntfy, or changing the password
+# would not shut out whoever knew the old one.
+minted="$(inside client1 curl -s -m 10 -k --pinnedpubkey "$curl_pin" -u "owner:$NTFY_PASSWORD" -X POST "$ntfy_url/v1/account/token" | sed -n 's/.*"token":"\(tk_[a-z0-9]*\)".*/\1/p')"
+expect_reply "a token created with the owner's password works at first" "200" \
+  "$(ntfy_status -H "Authorization: Bearer $minted" "$ntfy_url/hs-alerts/json?poll=1")"
+
+# An alert is stored first and pushed second: with ntfy down it waits.
+docker compose stop --timeout 2 ntfy >/dev/null 2>&1
+must_work "with ntfy stopped, a test alert is still stored" scripts/admin.sh test-alert
+waiting=""
+for _ in $(seq 1 15); do
+  if grep "homeshield test alert" <<<"$(scripts/admin.sh alerts)" | grep 'waiting ([1-9]' >/dev/null; then
+    waiting=1
+    break
+  fi
+  sleep 2
+done
+if [[ -n "$waiting" ]]; then ok "it is tried, fails, and stays waiting"; else bad "it is tried, fails, and stays waiting"; fi
+docker compose up --detach --wait ntfy >/dev/null 2>&1
+if on_topic 40 '"title":"homeshield test alert"'; then ok "it is pushed once ntfy is back"; else bad "it is pushed once ntfy is back"; fi
+sleep 1
+must_fail "nothing is left waiting" bash -c 'scripts/admin.sh alerts | grep -q "waiting ("'
+expect_reply "the token created earlier stopped working when ntfy restarted" "401" \
+  "$(ntfy_status -H "Authorization: Bearer $minted" "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "the owner's password still works after the restart" "200" "$(ntfy_status -u "owner:$NTFY_PASSWORD" "$ntfy_url/hs-alerts/json?poll=1")"
+expect_reply "the owner cannot change the password through ntfy" "409" \
+  "$(ntfy_status -u "owner:$NTFY_PASSWORD" -X POST -d "{\"password\":\"$NTFY_PASSWORD\",\"new_password\":\"changed-by-a-thief\"}" "$ntfy_url/v1/account/password")"
+expect_reply "nobody can create an account" "400" \
+  "$(ntfy_status -X POST -d '{"username":"intruder","password":"intruder-password"}' "$ntfy_url/v1/account")"
+must_work "the alert history shows the open and the ended alerts" \
+  bash -c 'scripts/admin.sh alerts | grep -Eq "posture_drop +5 .* ended .* phone: screen_lock now fails"'
+
+# shellcheck disable=SC2016 # this small script runs inside the container
+process="$(inside ntfy sh -c 'for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = ntfy ] && grep -E "^(Uid|CapEff):" "$p/status"; done; true' | tr -s '[:space:]' ' ')"
+expect_reply "ntfy runs as an unprivileged user with no capabilities" "Uid: 65534 65534 65534 65534 CapEff: 0000000000000000 " "$process"
+must_work "ntfy's configuration denies by default" inside ntfy grep -q '^auth-default-access: "deny-all"$' /etc/ntfy/server.yml
+must_fail "ntfy forwards nothing to an upstream server" inside ntfy grep -q '^upstream-base-url' /etc/ntfy/server.yml
+must_fail "the owner's password is not stored in ntfy's files" inside ntfy grep -rqF -- "$NTFY_PASSWORD" /etc/ntfy /var/lib/ntfy /run/ntfy
+must_fail "the publish token is not in the API's log" bash -c "docker compose logs --no-color api 2>&1 | grep -qF -- '$NTFY_TOKEN'"
+must_fail "the API's log holds no alert text" bash -c 'docker compose logs --no-color api 2>&1 | grep -q "screen_lock\|com\.example\.spy"'
+must_work "the API's log does say that alerts were pushed" bash -c 'docker compose logs --no-color api 2>&1 | grep -q "pushed alerts"'
+
 echo "== internet through the tunnel"
 expect_reply "tunnel client reaches the internet, source-NATed to the server" "from-$SERVER_ON_INTERNET" "$(tcp_reply client1 $INTERNET 8080)"
 
@@ -306,9 +455,14 @@ expect_silence "outside gets no DNS answer over TCP" "$(dns_answer scanner $SERV
 expect_reply "outside cannot load the AdGuard admin page" "000" "$(http_status scanner http://$SERVER_PUBLIC:3000/login.html)"
 expect_silence "outside cannot reach UDP 9999" "$(udp_reply scanner $SERVER_PUBLIC 9999)"
 expect_reply "outside cannot reach the API on the public address" "000" "$(http_status scanner -k https://$SERVER_PUBLIC:8443/healthz)"
+expect_silence "outside cannot reach port 2586 on the public address, even with a listener there" "$(tcp_reply scanner $SERVER_PUBLIC 2586)"
+expect_reply "that listener is really there (reached from the server itself)" "tcp-2586" "$(tcp_reply services $SERVER_PUBLIC 2586)"
 inside scanner ip route add 10.8.0.0/24 via $SERVER_PUBLIC
 must_fail "outside cannot open the API port on the tunnel address, even with a route to it" tcp_open scanner $SERVER_TUNNEL 8443
 expect_reply "outside cannot reach the API on the tunnel address, even with a route to it" "000" "$(http_status scanner -k https://$SERVER_TUNNEL:8443/healthz)"
+must_fail "outside cannot open the ntfy port on the tunnel address, even with a route to it" tcp_open scanner $SERVER_TUNNEL 2586
+expect_reply "outside cannot read the alert topic, even with a route and the password" "000" \
+  "$(http_status scanner -k -u "owner:$NTFY_PASSWORD" "https://$SERVER_TUNNEL:2586/hs-alerts/json?poll=1")"
 expect_silence "outside gets no DNS answer from the tunnel address, even with a route to it" "$(dns_answer scanner $SERVER_TUNNEL normal.example.test)"
 expect_reply "outside cannot load the admin page on the tunnel address, even with a route to it" "000" "$(http_status scanner http://$SERVER_TUNNEL:3000/login.html)"
 
@@ -333,6 +487,7 @@ echo "== revoking a device"
 must_work "revoking the device succeeds" scripts/admin.sh revoke "$device_id"
 must_fail "a revoked device's check-in is refused" api_as_phone checkin -state /state/phone -score 90
 must_work "the server shows the device as revoked" bash -c "scripts/admin.sh devices | grep -Eq '^$device_id +phone +revoked '"
+if on_topic 30 '"title":"Device revoked: phone"'; then ok "revoking is announced on the alert topic"; else bad "revoking is announced on the alert topic"; fi
 must_work "the API still answers its health check" api_as_phone health -state /state/phone
 
 echo "== removing a peer"
@@ -390,6 +545,20 @@ done
 if [[ -n "$api_back" ]]; then ok "the API answers through the tunnel again after the restart"; else bad "the API answers through the tunnel again after the restart"; fi
 must_work "it was the guard that restarted the API" bash -c 'docker compose logs --no-color api 2>&1 | grep -q "network was replaced"'
 must_work "the API kept its devices across the restart" bash -c "scripts/admin.sh devices | grep -q '^$device_id '"
+ntfy_back=""
+for _ in $(seq 1 45); do
+  if [[ "$(ntfy_status "$ntfy_url/v1/health")" == 200 ]]; then
+    ntfy_back=1
+    break
+  fi
+  sleep 2
+done
+if [[ -n "$ntfy_back" ]]; then ok "ntfy answers through the tunnel again after the restart"; else bad "ntfy answers through the tunnel again after the restart"; fi
+must_work "it was the guard that restarted ntfy" bash -c 'docker compose logs --no-color ntfy 2>&1 | grep -q "network was replaced"'
+# And the path from the API to ntfy works on the new network: a new alert arrives.
+quiet_id="$(scripts/admin.sh devices | awk '$2 == "quiet" { print $1 }')"
+must_work "revoking the second device succeeds" scripts/admin.sh revoke "$quiet_id"
+if on_topic 60 '"title":"Device revoked: quiet"'; then ok "alerts are pushed again after the restart"; else bad "alerts are pushed again after the restart"; fi
 
 echo
 echo "$passed passed, $failed failed (WireGuard mode: $mode)"
