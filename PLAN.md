@@ -71,7 +71,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 ### M3. Android skeleton, signed release pipeline, device probe
 - [x] Built and checked in CI (2026-12-23)
-- [ ] Hands-on steps on Ryan's side ("Needs you" below); the milestone is not closed until these are in
+- [x] Hands-on steps done (2026-12-24). Acceptance checks 6 and 13 pass. Three probe questions stay open and are carried to the milestones that need them (below)
 
 **Checked so far (commit 5d60c7e):** CI builds the release APK and passes 29 unit tests and lint with no findings. The permission check passes: all 9 permissions in the APK are in the ARCHITECTURE.md table. A separate CI job installs a release build, signed with a throwaway key, on an Android 17 emulator, taps Run checks, and sees all 14 probes finish with no crash. The signing check was tried with a throwaway key: it passes on a match and fails on a mismatch or an unsigned APK.
 
@@ -79,16 +79,14 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 **Checked 2026-12-24 on the Pixel 8 Pro (Android 17, patch 2026-12-05):** `adb install` of `v0.0.1` printed Success, the app opened, and all 14 probes finished with no error. The full answers are in VERIFICATION.md under "Device probe results". Short version: Advanced Protection state is readable, the app sees every installed package, other apps' special access is readable without refusal, and StrongBox key generation with attestation works.
 
-**The install was done with Advanced Protection off** (the probe read `enabled=false`). So acceptance check 6, `adb install` with Advanced Protection **on**, is still open.
+**Acceptance check 6 passes:** the first install was done with Advanced Protection off, then Advanced Protection was switched on and `adb install -r` of `v0.0.2` succeeded, keeping the app's data. The app read the mode as off before and on after. Updates over `adb` therefore work with Advanced Protection on, which is what every later release needs.
 
-**Not checked yet:**
-- `adb install` and `adb install -r` with Advanced Protection on.
+**Still open, carried forward:**
 - Ryan's comparison with Settings (2026-12-24): device admins, notification access and install-unknown-apps agree. **Accessibility may not agree**: the app saw no enabled service, Settings shows two entries as on. Display over other apps is not yet comparable (need the number allowed, not listed). Both wait on a second report.
-- Advanced Protection is now on. The app's reading with it on has not been shared.
-- Background job cadence over a day.
+- Background job cadence over a full day (M11 depends on it). First 2.3 hours: runs 63 and 75 minutes apart.
 - The three probes that need the tunnel (reach `10.8.0.1`, Private DNS under the tunnel, the kill-switch setting). These move to M6.
 
-**Fixed after the first device run (needs release `v0.0.2`):** the shared report included the phone's own Wi-Fi address inside one error message, which SETUP.md said it would not; that message is now reduced to the kind of failure. An `adb` install was labelled "unknown" because Android 17 records the shell as initiator, not installer; it is now labelled as an `adb` install.
+**Fixed after the first device run, confirmed on the phone in `v0.0.2`:** the shared report included the phone's own Wi-Fi address inside one error message, which SETUP.md said it would not; that message is now reduced to the kind of failure. An `adb` install was labelled "unknown" because Android 17 records the shell as initiator, not installer; it is now labelled as an `adb` install.
 
 **Added beyond the planned files:** `scripts/version-code.sh`, `scripts/verify-gradle-wrapper.sh`, `scripts/verify-apk-signature.sh`, `scripts/emulator-smoke-test.sh` and `.github/workflows/android-smoke.yml`. Two secrets are needed, not four.
 
