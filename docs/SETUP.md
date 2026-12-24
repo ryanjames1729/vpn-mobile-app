@@ -37,6 +37,12 @@ keytool -list -v -keystore homeshield-release.p12 -alias homeshield | grep SHA25
 
 The `SHA256:` line is the certificate fingerprint. It is public, not secret. Send it to Claude, or paste it yourself as the last line of `android/signing-cert.sha256`. From then on the release workflow refuses to publish an APK signed by any other key.
 
+The fingerprint recorded for this project on 2026-12-24 (also in `android/signing-cert.sha256`):
+
+```
+7E:4E:0B:A3:92:B4:2A:3C:59:D4:C8:68:A9:4C:EF:1C:94:0B:82:8E:97:AC:01:98:E2:10:18:39:62:6D:1E:8B
+```
+
 **Back up two things in your password manager now:** the file `homeshield-release.p12` (as an attachment) and its password. If you lose either, you can never update the installed app; you would have to uninstall it, losing its enrollment, and start again with a new key.
 
 ## 3. Give GitHub the key

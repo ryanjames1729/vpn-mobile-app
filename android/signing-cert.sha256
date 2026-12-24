@@ -3,5 +3,6 @@
 # publish an APK signed by any other certificate, and docs/SETUP.md tells you
 # to compare it before installing.
 #
-# Empty until the signing key has been created (docs/SETUP.md, "Signing key").
-# Put the fingerprint on the line below, with or without colons.
+# Recorded 2026-12-24 from the owner's keytool output (docs/SETUP.md,
+# "Signing key"). One fingerprint, with or without colons.
+7E:4E:0B:A3:92:B4:2A:3C:59:D4:C8:68:A9:4C:EF:1C:94:0B:82:8E:97:AC:01:98:E2:10:18:39:62:6D:1E:8B
