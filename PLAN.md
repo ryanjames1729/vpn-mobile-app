@@ -152,7 +152,14 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread.
 
 ### M6. First deployment on Oracle Cloud
-- [ ] Done
+- [x] Guide and `doctor.sh` written and checked in CI (2026-12-24)
+- [ ] Deployment and acceptance checks 1 to 4 on Ryan's side ("Needs you" below); the milestone is not closed until these are in
+
+**Checked so far:** `doctor.sh` reports a healthy stack as clean and reports a stopped AdGuard and a deleted firewall as problems (in `defaults.sh`, 13 checks). All server tests now also run on arm64 runners, the VM's architecture: 72 checks with the kernel's WireGuard, 72 with the userspace fallback, 13 from a fresh copy with real DNS.
+
+**Not checked:** anything on Oracle itself. The console steps in SETUP.md sections 8.2 and 8.3 come from Oracle's documentation and guides and are marked as such. Whether Docker's own rules are enough to pass the WireGuard port through the firewall on Oracle's Ubuntu image is expected but untested; SETUP.md section 13 says what to send me if the phone does not connect.
+
+**Added beyond the planned files:** arm64 runners in CI, log size limits in `compose.yaml`, a test for `doctor.sh`.
 
 **Goal:** your phone on your own VPN with your own DNS. This is the first milestone with everyday value.
 
