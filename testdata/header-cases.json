@@ -1,0 +1,622 @@
+{
+  "description": "Syntax cases for the homeshield signing headers, scheme HS1 (docs/ARCHITECTURE.md section 4, check 1). Each case gives the headers as sent (a header listed with two values was sent twice) and whether the server accepts their syntax. The Go server runs them against its parser. The Android app runs them against a checker in its tests, then holds every header its signer produces to that checker, so the client cannot drift into something the server refuses. These cases are about syntax only: the signatures here are filler, not real signatures.",
+  "scheme": "HS1",
+  "cases": [
+    {
+      "name": "check-in headers",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "enrollment: no device header",
+      "require_device": false,
+      "headers": {
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "signature of 72 bytes, the longest allowed",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAw"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "signature of 70 bytes",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMA"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "refused: device header missing on a check-in",
+      "require_device": true,
+      "headers": {
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device header present on enrollment",
+      "require_device": false,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device ID in upper case",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5D2B6C1E0F9A48D3B7C4E1A2F3B4C5D6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device ID one character short",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device ID one character long",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d60"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device ID with a character that is not hex",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5dg"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: device header sent twice",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6",
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp missing",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp empty",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          ""
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp with a leading zero",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "01798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp with a plus sign",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "+1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: negative timestamp",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "-1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp with a decimal point",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000.0"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp in milliseconds with too many digits",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp with a space",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000 "
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: timestamp sent twice",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000",
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce missing",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce with padding",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw=="
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce of 15 bytes",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0O"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce of 17 bytes",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODxA"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce in the standard base64 alphabet",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "+//7//v/+//7//v/+//7/w"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce whose last character carries stray bits",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODx"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: nonce sent twice",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw",
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature missing",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature empty",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          ""
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature with padding",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMA=="
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature of 73 bytes",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMA"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature that is not base64url",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "not base64!"
+        ]
+      },
+      "valid": false
+    },
+    {
+      "name": "refused: signature sent twice",
+      "require_device": true,
+      "headers": {
+        "X-HS-Device": [
+          "5d2b6c1e0f9a48d3b7c4e1a2f3b4c5d6"
+        ],
+        "X-HS-Timestamp": [
+          "1798000000"
+        ],
+        "X-HS-Nonce": [
+          "AAECAwQFBgcICQoLDA0ODw"
+        ],
+        "X-HS-Signature": [
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA",
+          "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA"
+        ]
+      },
+      "valid": false
+    }
+  ]
+}

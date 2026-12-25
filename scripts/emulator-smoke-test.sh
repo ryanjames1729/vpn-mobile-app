@@ -14,6 +14,14 @@
 #      notification; removing it takes it off the list again.
 #   5. On the Diagnostics tab, "Run checks" finishes all 14 probes.
 #   6. Opening the app the way the notification does shows the Apps tab.
+#   7. With a third argument, the real server program is started on this
+#      machine and the app is enrolled with it through the screen: a link is
+#      ignored until "Enroll" is tapped, the screen shows the server's own
+#      fingerprint, the device key is made in the emulator's keystore, and
+#      the server accepts the enrollment and the first report. A setting
+#      changed afterwards reaches the server as a posture alert, a newly
+#      installed app as an app alert, a server with a different certificate
+#      is refused, and a revoked device is told so.
 #
 # This catches what unit tests cannot: a crash on start, code removed by the
 # release build's minifier, and a screen that does not follow the phone's real
@@ -21,13 +29,17 @@
 # the owner's; acceptance check 7 is still run by hand on the Pixel.
 #
 # Needs ANDROID_HOME, hardware virtualization (KVM), and python3.
-# Usage: emulator-smoke-test.sh <signed.apk> <second.apk>
+# Usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api]
 #   <second.apk> is any other app, installed during the test to stand in for
 #   a sideloaded one. CI passes the debug build, which has its own package name.
+#   [homeshield-api] is the server program built from server/api. Without it,
+#   step 7 is skipped.
 set -euo pipefail
 
-apk="${1:?usage: emulator-smoke-test.sh <signed.apk> <second.apk>}"
-second_apk="${2:?usage: emulator-smoke-test.sh <signed.apk> <second.apk>}"
+usage="usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api]"
+apk="${1:?$usage}"
+second_apk="${2:?$usage}"
+api="${3:-}"
 sdk="${ANDROID_HOME:?ANDROID_HOME is not set}"
 image="system-images;android-37.2;aosp_atd;x86_64"
 avd="hs-smoke"
@@ -43,7 +55,11 @@ yes | "$sdkmanager" --licenses >/dev/null || true
 
 work="$(mktemp -d)"
 emulator_pid=""
+api_pid=""
 cleanup() {
+  if [[ -n "$api_pid" ]]; then
+    kill "$api_pid" 2>/dev/null || true
+  fi
   if [[ -n "$emulator_pid" ]]; then
     kill "$emulator_pid" 2>/dev/null || true
   fi
@@ -108,6 +124,8 @@ fi
 echo "emulator booted: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'), SDK $("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
 
 timeout 180 "$adb" install "$apk"
+# The test counts the app's log lines from start to end, so the log must not roll over.
+"$adb" logcat -G 16M || true
 "$adb" logcat -c
 timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
 sleep 5
@@ -132,6 +150,10 @@ fail() {
   "$adb" logcat -d -s AndroidRuntime:E homeshield:I | tail -n 60 >&2 || true
   echo "--- text on screen at the last look ---" >&2
   show_screen >&2
+  if [[ -s "$work/api.log" ]]; then
+    echo "--- server log (end) ---" >&2
+    tail -n 30 "$work/api.log" >&2
+  fi
   exit 1
 }
 
@@ -562,5 +584,230 @@ done
 [[ -n "$shown" ]] || fail "opening the app the way the notification does did not show the Apps tab"
 echo "apps: opening the app the way the notification does shows the Apps tab"
 check_no_crash
+
+# --- 7. Enrollment and check-in against the real server --------------------
+
+if [[ -n "$api" ]]; then
+  # The emulator reaches this machine's own 127.0.0.1 as 10.0.2.2.
+  server_port=8443
+  mkdir -p "$work/server/data" "$work/server/tls"
+  api_cmd() {
+    HS_API_LISTEN="127.0.0.1:$server_port" HS_API_DATA_DIR="$work/server/data" HS_API_TLS_DIR="$work/server/tls" "$api" "$@"
+  }
+  start_api() {
+    api_cmd serve >>"$work/api.log" 2>&1 &
+    api_pid=$!
+    for _ in $(seq 1 30); do
+      if api_cmd healthcheck >/dev/null 2>&1; then
+        return 0
+      fi
+      sleep 1
+    done
+    fail "the server program did not start"
+  }
+  stop_api() {
+    kill "$api_pid" 2>/dev/null || true
+    wait "$api_pid" 2>/dev/null || true
+    api_pid=""
+  }
+  start_api
+  fingerprint="$(api_cmd admin pin | sed -n 's/^fingerprint: //p')"
+  [[ -n "$fingerprint" ]] || fail "the server printed no fingerprint"
+  link="$(api_cmd admin enroll-link smoke-phone)"
+  # The link names the server by the address it listens on; the emulator needs its own name for it.
+  link="${link//127.0.0.1/10.0.2.2}"
+
+  count_log() { app_log | grep -c -- "$1" || true; }
+  last_log() { app_log | grep -o -- "$1.*" | tail -n 1 || true; }
+
+  # Waits until the log holds more than $2 lines matching $1.
+  wait_for_log() {
+    local pattern="$1" before="$2"
+    for _ in $(seq 1 45); do
+      check_no_crash
+      if (( $(count_log "$pattern") > before )); then
+        return 0
+      fi
+      sleep 2
+    done
+    fail "waited 90 seconds for \"$pattern\" in the app's log"
+  }
+
+  on_screen() {
+    for _ in 1 2 3 4 5; do
+      if locate "$1" "$2" >/dev/null; then
+        return 0
+      fi
+      sleep 1
+    done
+    return 1
+  }
+
+  open_server_tab() {
+    local found
+    found="$(locate exact "Server")" || fail "could not find the Server tab"
+    tap "$found"
+    sleep 1
+  }
+
+  # Sends the link the way a scanned QR code arrives: as a link to open, to whatever app takes it.
+  send_link() {
+    "$adb" shell "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '$link'" >/dev/null
+    sleep 2
+  }
+
+  tap_text() {
+    local found
+    found="$(find_on_screen exact "$1" 6)" || fail "could not find \"$1\" on screen"
+    tap "$found"
+  }
+
+  open_server_tab
+  on_screen exact "Not enrolled" || fail "the Server tab does not say the phone is not enrolled"
+
+  # A link that arrives before "Enroll" is tapped must do nothing.
+  ignored="$(count_log 'enrollment link: ignored')"
+  send_link
+  wait_for_log 'enrollment link: ignored' "$ignored"
+  on_screen contains "The link was ignored" || fail "a link sent before Enroll was tapped was not reported as ignored"
+  on_screen exact "Not enrolled" || fail "a link sent before Enroll was tapped changed the screen"
+  if [[ "$(api_cmd admin devices)" == *smoke-phone* ]]; then
+    fail "a link sent before Enroll was tapped enrolled the phone"
+  fi
+  echo "server: a link sent before Enroll was tapped was ignored"
+
+  # Taps Enroll, sends the link, checks what the screen asks to be confirmed, confirms.
+  # Leaves the outcome word from the app's log in $enroll_word.
+  enroll_word=""
+  enroll_through_the_screen() {
+    local before
+    tap_text "Enroll"
+    on_screen exact "Waiting for the enrollment link" || fail "tapping Enroll did not open the window for a link"
+    send_link
+    on_screen exact "Is this your server?" || fail "the link was sent, but the app does not ask to confirm the server"
+    on_screen exact "https://10.0.2.2:$server_port" || fail "the confirmation does not show the server's address"
+    on_screen exact "$fingerprint" || fail "the confirmation does not show the fingerprint the server prints ($fingerprint)"
+    on_screen exact "smoke-phone" || fail "the confirmation does not show the device name"
+    before="$(count_log 'enroll: ')"
+    tap_text "They match: enroll"
+    wait_for_log 'enroll: ' "$before"
+    enroll_word="$(last_log 'enroll: ' | cut -d' ' -f2)"
+  }
+
+  enroll_through_the_screen
+  echo "server: the app asked to confirm $fingerprint, the fingerprint the server prints"
+  if [[ "$enroll_word" == "unreachable" ]]; then
+    # Android 17 keeps apps off the local network unless they hold a permission homeshield does not
+    # ask for. On the owner's phone the server is reached through the VPN, which that rule leaves
+    # alone. Here it is reached over the emulator's ordinary network, so the rule is lifted for the test.
+    echo "server: not reachable over the emulator's local network; lifting Android's local-network restriction for the test"
+    show_screen
+    "$adb" shell am compat disable RESTRICT_LOCAL_NETWORK "$package" || true
+    sleep 2
+    timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
+    sleep 3
+    open_server_tab
+    enroll_through_the_screen
+  else
+    echo "server: reachable over the emulator's network without lifting any restriction"
+  fi
+  [[ "$enroll_word" == "accepted" ]] || fail "enrollment ended as \"$enroll_word\""
+  on_screen exact "Enrolled as smoke-phone" || fail "the server accepted the enrollment, but the screen does not say so"
+  devices="$(api_cmd admin devices)"
+  [[ "$devices" == *smoke-phone*active* ]] || fail "the server does not list the device: $devices"
+  device_id="$(awk '$2 == "smoke-phone" {print $1}' <<<"$devices")"
+  echo "server: enrolled, and the server lists the device as active"
+
+  # The first report follows the enrollment without anything being tapped.
+  wait_for_log 'check-in: accepted' 0
+  devices="$(api_cmd admin devices)"
+  score_on_server="$(awk '$2 == "smoke-phone" {print $NF}' <<<"$devices")"
+  score_on_phone="$(sed -n 's/.* score=\([0-9]*\) .*/\1/p' <<<"$(last_posture_line)")"
+  [[ "$score_on_server" == "$score_on_phone" ]] \
+    || fail "the server holds score \"$score_on_server\", the phone shows \"$score_on_phone\""
+  echo "server: the first report was accepted; the server holds score $score_on_server, as the phone shows"
+
+  # The emulator has no VPN, so an enrolled phone must warn about it itself.
+  warned=""
+  for _ in $(seq 1 15); do
+    if [[ "$("$adb" shell dumpsys notification --noredact | tr -d '\r')" == *"VPN is not connected"* ]]; then
+      warned=1
+      break
+    fi
+    sleep 2
+  done
+  [[ -n "$warned" ]] || fail "the phone is enrolled with no VPN, but raised no warning about it"
+  echo "server: with no VPN, the phone raised its own warning"
+
+  # A protection switched off must reach the server by itself once the app is in front again.
+  accepted="$(count_log 'check-in: accepted')"
+  "$adb" shell settings put secure always_on_vpn_lockdown 0
+  "$adb" shell input keyevent KEYCODE_HOME
+  sleep 2
+  timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
+  wait_for_log 'check-in: accepted' "$accepted"
+  alerts="$(api_cmd admin alerts)"
+  [[ "$alerts" == *posture_drop*vpn_lockdown* ]] || fail "the server raised no posture alert for the kill switch: $alerts"
+  echo "server: switching the kill switch setting off raised: $(grep posture_drop <<<"$alerts" | head -n 1 | sed 's/  */ /g')"
+  "$adb" shell settings delete secure always_on_vpn_lockdown >/dev/null
+
+  # A newly installed app must reach the server too.
+  accepted="$(count_log 'check-in: accepted')"
+  timeout 180 "$adb" install "$second_apk" >/dev/null
+  wait_for_log 'check-in: accepted' "$accepted"
+  alerts="$(api_cmd admin alerts)"
+  for _ in 1 2 3 4 5; do
+    [[ "$alerts" == *risky_app_new* ]] && break
+    # The first check-in after the install may have carried only the setting put back above.
+    sleep 5
+    alerts="$(api_cmd admin alerts)"
+  done
+  [[ "$alerts" == *risky_app_new* ]] || fail "the server raised no alert for the newly installed app: $alerts"
+  echo "server: installing an app with adb raised: $(grep risky_app_new <<<"$alerts" | head -n 1 | sed 's/  */ /g')"
+  timeout 60 "$adb" uninstall "$second_package" >/dev/null
+
+  # The "Check in now" button.
+  open_server_tab
+  sleep 5
+  accepted="$(count_log 'check-in: accepted')"
+  tap_text "Check in now"
+  wait_for_log 'check-in: accepted' "$accepted"
+  echo "server: Check in now was accepted"
+
+  # A server with another certificate at the same address must be refused, and sent nothing.
+  stop_api
+  mv "$work/server/tls" "$work/server/tls.real"
+  mkdir "$work/server/tls"
+  requests_before="$(grep -c '"endpoint"' "$work/api.log" || true)"
+  start_api
+  mismatches="$(count_log 'check-in: pin_mismatch')"
+  tap_text "Check in now"
+  wait_for_log 'check-in: pin_mismatch' "$mismatches"
+  requests_after="$(grep -c '"endpoint"' "$work/api.log" || true)"
+  (( requests_after == requests_before )) || fail "a server with the wrong certificate received a request"
+  on_screen contains "different certificate" || fail "the screen does not say the certificate was wrong"
+  echo "server: a server with a different certificate was refused, and received nothing"
+  stop_api
+  rm -rf "$work/server/tls"
+  mv "$work/server/tls.real" "$work/server/tls"
+  start_api
+
+  # A revoked device is refused, and the screen says what to do.
+  api_cmd admin revoke "$device_id" >/dev/null
+  refused="$(count_log 'check-in: refused')"
+  tap_text "Check in now"
+  wait_for_log 'check-in: refused' "$refused"
+  on_screen contains "The server refused the check-in" || fail "the screen does not say the check-in was refused"
+  echo "server: after the device was revoked, the check-in was refused and the screen says so"
+
+  # Reset removes the enrollment from the phone.
+  tap_text "Reset enrollment"
+  on_screen exact "Reset enrollment?" || fail "Reset enrollment did not ask for confirmation"
+  tap_text "Reset"
+  wait_for_log 'enroll: reset' 0
+  on_screen exact "Not enrolled" || fail "after the reset the screen does not say the phone is not enrolled"
+  echo "server: the enrollment was reset"
+  check_no_crash
+fi
 
 echo "smoke test passed: the release build starts, the Posture screen follows the phone's settings, the Apps tab notices a newly installed app, and all probes complete without a crash"

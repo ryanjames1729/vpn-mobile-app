@@ -35,5 +35,27 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!--
+          Receives enrollment links (a scanned QR code). Open to any app or
+          web page, so a link is acted on only in the 5 minutes after the
+          owner taps "Enroll", and only after the owner confirms the server
+          shown. See docs/ARCHITECTURE.md section 3.
+        -->
+        <activity
+            android:name=".enroll.EnrollLinkActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="enroll"
+                    android:scheme="homeshield" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

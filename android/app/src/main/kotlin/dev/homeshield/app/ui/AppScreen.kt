@@ -26,8 +26,21 @@ import kotlinx.coroutines.launch
 enum class AppTab(val label: String) {
     POSTURE("Posture"),
     APPS("Apps"),
+    SERVER("Server"),
     DIAGNOSTICS("Diagnostics"),
 }
+
+/** What the Server screen can ask for. */
+class ServerActions(
+    val refresh: () -> Unit,
+    val arm: () -> Unit,
+    val paste: (String) -> Unit,
+    val cancel: () -> Unit,
+    val confirm: () -> Unit,
+    val checkInNow: () -> Unit,
+    val reset: () -> Unit,
+    val dismissMessage: () -> Unit,
+)
 
 /**
  * The app's frame: a title, one tab per screen, and the chosen screen below.
@@ -47,6 +60,8 @@ fun AppScreen(
     audit: AuditUiState,
     onRefreshAudit: () -> Unit,
     onAllowNotifications: () -> Unit,
+    server: ServerUiState,
+    serverActions: ServerActions,
     requestedTab: AppTab?,
     onTabRequestHandled: () -> Unit,
     diagnostics: DiagnosticsState,
@@ -90,6 +105,18 @@ fun AppScreen(
         when (tab) {
             AppTab.POSTURE -> PostureScreen(posture, onRefreshPosture, open, modifier)
             AppTab.APPS -> AuditScreen(audit, onRefreshAudit, open, onAllowNotifications, modifier)
+            AppTab.SERVER -> ServerScreen(
+                state = server,
+                onRefresh = serverActions.refresh,
+                onArm = serverActions.arm,
+                onPaste = serverActions.paste,
+                onCancel = serverActions.cancel,
+                onConfirm = serverActions.confirm,
+                onCheckInNow = serverActions.checkInNow,
+                onReset = serverActions.reset,
+                onDismissMessage = serverActions.dismissMessage,
+                modifier = modifier,
+            )
             AppTab.DIAGNOSTICS -> DiagnosticsScreen(
                 state = diagnostics,
                 versionName = versionName,

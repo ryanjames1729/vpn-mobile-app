@@ -1,11 +1,14 @@
 name: Android smoke test
 
-# Runs the minified release build on an Android 17 emulator. Slower than the
-# main CI, so it only runs when the app or this test changes.
+# Runs the minified release build on an Android 17 emulator, and enrolls it
+# with the real server program. Slower than the main CI, so it only runs when
+# the app, the server program or this test changes.
 on:
   push:
     paths:
       - "android/**"
+      - "server/api/**"
+      - "testdata/**"
       - "scripts/emulator-smoke-test.sh"
       - ".github/workflows/android-smoke.yml"
   workflow_dispatch:
@@ -21,7 +24,7 @@ jobs:
   smoke:
     name: Launch on emulator
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,6 +35,16 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: gradle
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: server/api/go.mod
+          cache-dependency-path: server/api/go.sum
+
+      # The app is enrolled with the real server program during the test.
+      - name: Build the server program
+        working-directory: server/api
+        run: go build -o "$RUNNER_TEMP/homeshield-api" ./cmd/homeshield-api
 
       - name: Allow the emulator to use hardware virtualization
         run: |
@@ -61,3 +74,4 @@ jobs:
           scripts/emulator-smoke-test.sh
           android/app/build/outputs/apk/release/app-release.apk
           android/app/build/outputs/apk/debug/app-debug.apk
+          "$RUNNER_TEMP/homeshield-api"

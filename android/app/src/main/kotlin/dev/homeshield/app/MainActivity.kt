@@ -25,11 +25,15 @@ import dev.homeshield.app.ui.AuditViewModel
 import dev.homeshield.app.ui.DiagnosticsViewModel
 import dev.homeshield.app.ui.HomeshieldTheme
 import dev.homeshield.app.ui.PostureViewModel
+import dev.homeshield.app.ui.ServerActions
+import dev.homeshield.app.ui.ServerViewModel
 import dev.homeshield.app.ui.openSettings
+import dev.homeshield.app.work.AuditWorker
 
 class MainActivity : ComponentActivity() {
     private val posture: PostureViewModel by viewModels()
     private val audit: AuditViewModel by viewModels()
+    private val server: ServerViewModel by viewModels()
     private val diagnostics: DiagnosticsViewModel by viewModels()
 
     /** The tab a tapped notification asked for, until the screen has shown it. */
@@ -43,6 +47,8 @@ class MainActivity : ComponentActivity() {
     private val packageChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             audit.refresh()
+            // On an enrolled phone, tell the server about it without waiting for the schedule.
+            AuditWorker.runOnce(context)
         }
     }
 
@@ -69,6 +75,17 @@ class MainActivity : ComponentActivity() {
                     audit = audit.state,
                     onRefreshAudit = audit::refresh,
                     onAllowNotifications = { askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    server = server.state,
+                    serverActions = ServerActions(
+                        refresh = server::refresh,
+                        arm = server::arm,
+                        paste = server::paste,
+                        cancel = server::cancel,
+                        confirm = server::confirm,
+                        checkInNow = server::checkInNow,
+                        reset = server::reset,
+                        dismissMessage = server::dismissMessage,
+                    ),
                     requestedTab = requestedTab,
                     onTabRequestHandled = { requestedTab = null },
                     diagnostics = diagnostics.state,
@@ -86,8 +103,13 @@ class MainActivity : ComponentActivity() {
         tabFrom(intent)?.let { requestedTab = it }
     }
 
-    private fun tabFrom(intent: Intent?): AppTab? =
-        if (intent?.getStringExtra(Notifications.EXTRA_TAB) == Notifications.TAB_APPS) AppTab.APPS else null
+    /** Only ever picks a tab. Any app can start this activity, so the extra is trusted with nothing more. */
+    private fun tabFrom(intent: Intent?): AppTab? = when (intent?.getStringExtra(Notifications.EXTRA_TAB)) {
+        Notifications.TAB_APPS -> AppTab.APPS
+        Notifications.TAB_POSTURE -> AppTab.POSTURE
+        Notifications.TAB_SERVER -> AppTab.SERVER
+        else -> null
+    }
 
     override fun onStart() {
         super.onStart()
@@ -113,6 +135,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         posture.refresh()
         audit.refresh()
+        server.refresh()
+        // The background look, once, now: on an enrolled phone a change made
+        // while the app was away is reported without waiting for the schedule.
+        AuditWorker.runOnce(this)
     }
 
     private fun openNotificationSettings() {
