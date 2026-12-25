@@ -604,7 +604,10 @@ if [[ -n "$api" ]]; then
     HS_API_LISTEN="127.0.0.1:$server_port" HS_API_DATA_DIR="$work/server/data" HS_API_TLS_DIR="$work/server/tls" "$api" "$@"
   }
   start_api() {
-    api_cmd serve >>"$work/api.log" 2>&1 &
+    # Started directly, not through api_cmd: the process ID kept must be the server's own, so
+    # that stop_api stops the server and not a shell around it.
+    HS_API_LISTEN="127.0.0.1:$server_port" HS_API_DATA_DIR="$work/server/data" HS_API_TLS_DIR="$work/server/tls" \
+      "$api" serve >>"$work/api.log" 2>&1 &
     api_pid=$!
     for _ in $(seq 1 30); do
       if api_cmd healthcheck >/dev/null 2>&1; then
@@ -823,7 +826,7 @@ if [[ -n "$api" ]]; then
   wait_for_log 'check-in: pin_mismatch' "$mismatches"
   requests_after="$(grep -c '"endpoint"' "$work/api.log" || true)"
   (( requests_after == requests_before )) || fail "a server with the wrong certificate received a request"
-  on_screen contains "different certificate" || fail "the screen does not say the certificate was wrong"
+  find_on_screen contains "different certificate" 4 >/dev/null || fail "the screen does not say the certificate was wrong"
   echo "server: a server with a different certificate was refused, and received nothing"
   stop_api
   rm -rf "$work/server/tls"
@@ -835,7 +838,7 @@ if [[ -n "$api" ]]; then
   refused="$(count_log 'check-in: refused')"
   tap_text "Check in now"
   wait_for_log 'check-in: refused' "$refused"
-  on_screen contains "The server refused the check-in" || fail "the screen does not say the check-in was refused"
+  find_on_screen contains "The server refused the check-in" 4 >/dev/null || fail "the screen does not say the check-in was refused"
   echo "server: after the device was revoked, the check-in was refused and the screen says so"
 
   # Reset removes the enrollment from the phone.

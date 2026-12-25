@@ -426,7 +426,7 @@ Every permission in the merged manifest must appear in this table. CI compares t
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` | Normal | Not requested by homeshield directly. Merged in by WorkManager so scheduled work survives a reboot |
 | `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Signature, defined by the app itself | Not requested by homeshield directly. Added by AndroidX core as `dev.homeshield.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` so the app's own runtime-registered receivers cannot be reached by other apps. It grants nothing outside the app |
 
-Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. M11 added no permission. Android 17 keeps apps that target it off the local network unless they hold the Local Network permission, and its documentation leaves VPN connections out of that rule, so reaching `10.8.0.1` through the tunnel should need nothing. That is not confirmed on the phone until the server is deployed (M6 hands-on, acceptance check 10). If it turns out to be needed, the permission is added here with its reason before it is added to the manifest.
+Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. M11 added no permission. Android 17 keeps apps that target it off the local network unless they hold the Local Network permission, and its documentation leaves VPN connections out of that rule, so reaching `10.8.0.1` through the tunnel should need nothing. The first half is confirmed: on an Android 17 emulator, where the test server is on the ordinary network, the app's connection attempts time out without the permission and succeed with it (VERIFICATION.md section 4). The second half, the tunnel, is not confirmed until the app is enrolled on the phone with the server deployed (SETUP.md section 16). If it turns out to be needed, the permission is added here with its reason before it is added to the manifest.
 
 ### 8.3 Hardening
 
@@ -599,6 +599,7 @@ Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A fai
 | Secrets | gitleaks in CI on every push; `.env` and keystores gitignored |
 | Release | Tag-triggered workflow only. Builds, signs with the keystore from secrets, verifies with `apksigner`, publishes the APK and its SHA-256 |
 | Install | `adb install`. SETUP.md records the signing certificate fingerprint to compare against |
+| Test-only build | A third build type, `smoke`, is the release build plus the Local Network permission (`android/app/src/smoke`). The emulator test installs it to enroll with a server on the emulator's ordinary network, which Android 17 closes to apps without that permission. The release workflow never builds it, and the permission check in CI runs on the release APK |
 
 ## 11. Deployment targets
 
