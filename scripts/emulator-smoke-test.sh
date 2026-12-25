@@ -3,8 +3,10 @@
 #
 #   1. The Posture screen appears with all 13 items and a score.
 #   2. Changing a setting behind the app's back (Private DNS) turns that item
-#      to "Fail" after "Check again", and back to "Pass" when it is restored.
-#   3. Tapping a failing item opens the Settings app.
+#      to "Fail" after "Check again", with one more failing item and a lower
+#      score.
+#   3. Tapping the failing item opens the Settings app. With the setting put
+#      right, going back shows the item as "Pass" without any tap.
 #   4. On the Diagnostics tab, "Run checks" finishes all 14 probes.
 #
 # This catches what unit tests cannot: a crash on start, code removed by the
@@ -137,7 +139,7 @@ posture_runs() {
 }
 
 last_posture_line() {
-  "$adb" logcat -d -s homeshield:I | grep -o 'posture finished.*' | tail -n 1 || true
+  "$adb" logcat -d -s homeshield:I | tr -d '\r' | grep -o 'posture finished.*' | tail -n 1 || true
 }
 
 # Waits until the posture checks have finished more than $1 times.
@@ -269,11 +271,11 @@ echo "--- the top of the Posture screen on this emulator ---"
 show_screen
 echo "---"
 
-# adb is how this test talks to the emulator, so USB debugging is on here.
-usb="$(item_state "USB debugging")"
-[[ "$usb" == "Fail" ]] || fail "USB debugging is on, but the item shows \"$usb\""
-
 # --- 2. The screen follows a setting changed outside the app ---------------
+#
+# Private DNS is used because the test can change it without touching the
+# screen. USB debugging cannot stand in: this emulator image reports it as
+# off even while adb is connected, and switching the setting would cut adb.
 
 dns_before="$("$adb" shell settings get global private_dns_mode | tr -d '\r')"
 restore_dns() {
@@ -291,12 +293,11 @@ dns="$(item_state "Private DNS")"
 check_again
 dns="$(item_state "Private DNS")"
 after="$(last_posture_line)"
-restore_dns
 [[ "$dns" == "Fail" ]] || fail "a Private DNS provider was set, but the item shows \"$dns\""
 
 fails() { sed -n 's/.* fail=\([0-9]*\) .*/\1/p' <<<"$1"; }
-# The score before any cap. An emulator has no VPN, so its score is held at
-# the cap, and only this figure shows the effect of one more failing item.
+# The score before any cap, so the effect of one item shows even on a phone
+# whose score is held at the cap.
 uncapped() { sed -n 's/.* uncapped=\([0-9]*\)$/\1/p' <<<"$1"; }
 if (( $(fails "$after") != $(fails "$first") + 1 )); then
   fail "expected one more failing item after setting a Private DNS provider: \"$first\" then \"$after\""
@@ -304,13 +305,9 @@ fi
 if (( $(uncapped "$after") >= $(uncapped "$first") )); then
   fail "expected a lower score after setting a Private DNS provider: \"$first\" then \"$after\""
 fi
+echo "posture: with a Private DNS provider set, the item shows Fail: $after"
 
-check_again
-dns="$(item_state "Private DNS")"
-[[ "$dns" == "Pass" ]] || fail "Private DNS was restored, but the item shows \"$dns\""
-echo "posture: Private DNS item went Pass, Fail, Pass as the setting changed; with it failing: $after"
-
-# --- 3. Tapping a failing item opens Settings ------------------------------
+# --- 3. Tapping the failing item opens Settings; fixing it there shows on return
 
 top_activity() {
   "$adb" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
@@ -318,7 +315,7 @@ top_activity() {
 
 if "$adb" shell pm path com.android.settings >/dev/null 2>&1; then
   before="$(posture_runs)"
-  found="$(find_on_screen item "USB debugging")" || fail "the USB debugging item is not on screen"
+  found="$(find_on_screen item "Private DNS")" || fail "the Private DNS item is not on screen"
   tap "$found"
   opened=""
   for _ in $(seq 1 10); do
@@ -328,16 +325,23 @@ if "$adb" shell pm path com.android.settings >/dev/null 2>&1; then
     fi
     sleep 1
   done
-  [[ -n "$opened" ]] || fail "tapping the USB debugging item did not open Settings"
-  echo "posture: tapping the USB debugging item opened $(top_activity | grep -o 'com.android.settings[^ }]*' | head -n 1 || true)"
+  [[ -n "$opened" ]] || fail "tapping the Private DNS item did not open Settings"
+  echo "posture: tapping the item opened $(top_activity | grep -o 'com.android.settings[^ }]*' | head -n 1 || true)"
 
-  # Back to the app, which must check again by itself.
+  # Put the setting right while Settings is in front, as the owner would,
+  # then go back. The app must check again by itself.
+  restore_dns
   "$adb" shell input keyevent KEYCODE_BACK
   wait_for_posture_run "$before"
   echo "posture: the checks ran again on return from Settings"
 else
   echo "posture: this emulator image has no Settings app, so opening it was not tested"
+  restore_dns
+  check_again
 fi
+dns="$(item_state "Private DNS")"
+[[ "$dns" == "Pass" ]] || fail "Private DNS was restored, but the item shows \"$dns\""
+echo "posture: with the setting restored, the item shows Pass: $(last_posture_line)"
 check_no_crash
 
 # --- 4. The Diagnostics tab ------------------------------------------------
