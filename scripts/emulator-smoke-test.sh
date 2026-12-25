@@ -6,7 +6,9 @@
 #      to "Fail" after "Check again", with one more failing item and a lower
 #      score.
 #   3. Tapping the failing item opens the Settings app. With the setting put
-#      right, going back shows the item as "Pass" without any tap.
+#      right, coming back shows the item as "Pass" without any tap. On an
+#      image with no Settings app, the tap must show the path to the setting,
+#      and the return is made through the home screen.
 #   4. On the Diagnostics tab, "Run checks" finishes all 14 probes.
 #
 # This catches what unit tests cannot: a crash on start, code removed by the
@@ -339,9 +341,28 @@ if "$adb" shell pm path com.android.settings >/dev/null 2>&1; then
   wait_for_posture_run "$before"
   echo "posture: the checks ran again on return from Settings"
 else
-  echo "posture: this emulator image has no Settings app, so opening it was not tested"
+  # The test image has no Settings app. What can be tested here is the other
+  # half: the app says so and shows the path, and it checks again by itself
+  # when it comes back to the front.
+  found="$(find_on_screen item "Private DNS")" || fail "the Private DNS item is not on screen"
+  tap "$found"
+  told=""
+  for _ in 1 2 3; do
+    if locate contains "Settings did not open. Go to: Settings > Network & internet > Private DNS" >/dev/null; then
+      told=1
+      break
+    fi
+  done
+  [[ -n "$told" ]] || fail "with no Settings app, tapping the item did not show where the setting is"
+  echo "posture: this emulator image has no Settings app; tapping the item showed the path instead"
+
+  before="$(posture_runs)"
+  "$adb" shell input keyevent KEYCODE_HOME
   restore_dns
-  check_again
+  sleep 2
+  timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
+  wait_for_posture_run "$before"
+  echo "posture: the checks ran again when the app came back to the front"
 fi
 dns="$(item_state "Private DNS")"
 [[ "$dns" == "Pass" ]] || fail "Private DNS was restored, but the item shows \"$dns\""

@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Tab
@@ -49,7 +50,10 @@ fun AppScreen(
     val scope = rememberCoroutineScope()
     val open: (SettingsLink) -> Unit = { link ->
         if (!onOpenSettings(link)) {
-            scope.launch { messages.showSnackbar("Settings did not open. Go to: ${link.path}") }
+            // Long, because it carries a path to read.
+            scope.launch {
+                messages.showSnackbar("Settings did not open. Go to: ${link.path}", duration = SnackbarDuration.Long)
+            }
         }
     }
     Scaffold(
