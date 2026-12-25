@@ -286,6 +286,10 @@ restore_dns() {
   fi
 }
 
+# A fresh baseline: on an emulator that has only just booted, an item can go
+# from "check manually" to readable between the first run and the next.
+check_again
+baseline="$(last_posture_line)"
 dns="$(item_state "Private DNS")"
 [[ "$dns" == "Pass" ]] || fail "Private DNS is \"$dns_before\", but the item shows \"$dns\""
 
@@ -299,11 +303,11 @@ fails() { sed -n 's/.* fail=\([0-9]*\) .*/\1/p' <<<"$1"; }
 # The score before any cap, so the effect of one item shows even on a phone
 # whose score is held at the cap.
 uncapped() { sed -n 's/.* uncapped=\([0-9]*\)$/\1/p' <<<"$1"; }
-if (( $(fails "$after") != $(fails "$first") + 1 )); then
-  fail "expected one more failing item after setting a Private DNS provider: \"$first\" then \"$after\""
+if (( $(fails "$after") != $(fails "$baseline") + 1 )); then
+  fail "expected one more failing item after setting a Private DNS provider: \"$baseline\" then \"$after\""
 fi
-if (( $(uncapped "$after") >= $(uncapped "$first") )); then
-  fail "expected a lower score after setting a Private DNS provider: \"$first\" then \"$after\""
+if (( $(uncapped "$after") >= $(uncapped "$baseline") )); then
+  fail "expected a lower score after setting a Private DNS provider: \"$baseline\" then \"$after\""
 fi
 echo "posture: with a Private DNS provider set, the item shows Fail: $after"
 

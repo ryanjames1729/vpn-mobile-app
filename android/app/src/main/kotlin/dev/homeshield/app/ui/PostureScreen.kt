@@ -187,8 +187,9 @@ private fun CheckCard(result: CheckResult, onOpenSettings: (SettingsLink) -> Uni
         if (result.state != PostureState.PASS) {
             Text(result.why, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        // Server alerts name a check by its id, so the id is shown for matching one to the other.
         Text(
-            "Importance: ${result.severity.label}",
+            "Importance: ${result.severity.label}. Named ${result.id} in alerts.",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
