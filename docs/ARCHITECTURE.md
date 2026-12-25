@@ -407,28 +407,51 @@ Deliberately **not** requested: camera, location, contacts, storage, phone state
 
 ### 8.4 Posture checks and scoring
 
-Each item is `pass`, `fail` or `unknown`. `unknown` means the app could not read it and shows "check manually" with the Settings path.
+Each item is `pass`, `fail` or `unknown`. `unknown` shows as "Check manually" with the path to the setting. A read that Android refuses, a value the app does not recognise and a check that crashes all become `unknown`. None of them can become `pass`.
 
-| Item | Severity | Passes when |
-|---|---|---|
-| `lock_screen_set` | Critical | A secure lock screen is set |
-| `lock_strength` | High | Complexity is medium or high |
-| `vpn_active` | Critical | The active network is a VPN |
-| `vpn_lockdown` | High | "Block connections without VPN" is on |
-| `root_indicators` | Critical | No `su` binary and no test-keys build |
-| `patch_age` | High | Security patch is 60 days old or less |
-| `advanced_protection` | High | Advanced Protection is on |
-| `usb_debugging` | High | Off |
-| `wireless_debugging` | High | Off |
-| `unknown_sources` | High | No non-system app may install other apps |
-| `developer_options` | Medium | Off |
-| `private_dns` | Medium | Automatic or Off (a provider hostname bypasses AdGuard) |
-| `play_protect` | Medium | Inferred on when Advanced Protection is on; otherwise unknown |
-| Theft Detection Lock, Offline Device Lock, Intrusion Logging, the always-on VPN app being WireGuard | Not scored | Always "check manually"; no API exposes them |
+| Item | Severity | Passes when | Unknown when |
+|---|---|---|---|
+| `lock_screen_set` | Critical | A secure lock screen is set | The read is refused |
+| `lock_strength` | High | Android's strength bucket is medium or high | The read is refused |
+| `vpn_active` | Critical | The active network is a VPN | The phone has no connection at all |
+| `vpn_lockdown` | High | `always_on_vpn_lockdown` reads `1` ("Block connections without VPN") | Android holds no value for it, which is what the phone reported before any VPN was set up |
+| `root_indicators` | Critical | No `su` binary in the usual places and no test-keys build | The read is refused |
+| `patch_age` | High | The security patch is 60 days old or less | The patch level is not a date, or is dated more than 31 days after the phone's own date (a wrong clock) |
+| `advanced_protection` | High | Advanced Protection is on | Android is older than 16, or the read is refused |
+| `usb_debugging` | High | `adb_enabled` reads `0` | Any value other than `0` or `1`, including none |
+| `wireless_debugging` | High | `adb_wifi_enabled` reads `0` | As above |
+| `unknown_sources` | High | No app is allowed to install other apps | Android refuses to say for any one app |
+| `developer_options` | Medium | `development_settings_enabled` reads `0` | As for `usb_debugging` |
+| `private_dns` | Medium | Automatic or Off. Android stores nothing until the setting is first changed, and that reads as Automatic | A mode other than off, automatic or hostname |
+| `play_protect` | Medium | Advanced Protection is on, because it keeps scanning on | Always, without Advanced Protection: no API exposes the switch |
+| Theft Detection Lock, Offline Device Lock, Intrusion Logging, the always-on VPN app being WireGuard | Not scored | Listed under "Not scored: check these yourself"; no API exposes them | |
 
-Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items) ÷ (weight of items that are pass or fail). Unknown items are left out of both. If any critical item fails, the score is capped at 49.
+Notes on single items:
+
+- `unknown_sources` uses the rule Android applies itself: an app may install other apps when its app-op is "allowed", or is "default" and the permission is granted. System apps are judged the same way, so the result should match Settings > Apps > Special app access > Install unknown apps. The names of the apps appear on screen only.
+- `private_dns` is judged for this setup. A Private DNS provider is a sound choice in general, but here it sends lookups past AdGuard Home, so it fails.
+- `play_protect` shows a hint when it is unknown: `package_verifier_user_consent` read `1` on the owner's phone with scanning on. The hint never changes the state.
+- `root_indicators` is weak evidence, and the screen says so when it passes. The screen also carries a standing note that this list cannot detect spyware or a system that has been taken over (THREAT-MODEL.md).
+
+Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items) ÷ (weight of items that are pass or fail), rounded down. Unknown items are left out of both. If any critical item fails, the score is capped at 49. If no item could be read there is no score at all, and the screen says so.
 
 USB debugging and developer options are needed to update homeshield over ADB. Turning them on will lower the score and raise an alert. That is intended: it shows the alert path works, and it is a reminder to turn them off again.
+
+**The screen.** The checks run every time the app comes to the front, so a change made in Settings shows on return, and again on "Check again". Items are grouped: failing first, then "check manually", then passing. Nothing runs in the background yet; the audit worker of section 5.3 arrives with check-ins.
+
+**Deep links.** Tapping an item opens the most specific Settings page Android offers, then falls back to a broader one, then to the main Settings page. If nothing opens, the app shows the path in a message. Android has no public page for Private DNS or Advanced Protection, so those open the page that contains them.
+
+| Items | Opens | Then tries |
+|---|---|---|
+| `lock_screen_set`, `lock_strength` | The screen lock chooser (`ACTION_SET_NEW_PASSWORD`) | Security settings |
+| `vpn_active`, `vpn_lockdown`, the always-on VPN reminder | VPN settings | |
+| `usb_debugging`, `wireless_debugging`, `developer_options` | Developer options (exists only while they are on) | |
+| `unknown_sources` | Install unknown apps | |
+| `patch_age` | System update | |
+| `private_dns` | Network & internet | |
+| `advanced_protection`, the theft and intrusion-logging reminders | Security settings | |
+| `play_protect` | Play Protect's page in Google Play services (`com.google.android.gms.settings.VERIFY_APPS_SETTINGS`, not a public Android API) | Security settings |
+| `root_indicators` | Nothing: there is no setting to change | |
 
 ### 8.5 App audit
 

@@ -14,15 +14,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,7 +29,6 @@ import androidx.compose.ui.unit.dp
 import dev.homeshield.app.diagnostics.ProbeResult
 import dev.homeshield.app.diagnostics.ProbeStatus
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsScreen(
     state: DiagnosticsState,
@@ -40,51 +36,48 @@ fun DiagnosticsScreen(
     onRun: () -> Unit,
     onShare: () -> Unit,
     onCopy: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("homeshield diagnostics") }) },
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "This build checks what Android lets a normal app see on this phone. " +
-                            "The results decide how the posture and app audit screens are built.",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Text(
-                        "Sharing sends settings states and counts only. Anything under " +
-                            "\"On this phone only\" stays here and is never included.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = onRun, enabled = !state.running) {
-                            Text(if (state.results.isEmpty()) "Run checks" else "Run again")
-                        }
-                        val done = state.finishedAtEpochSeconds != null
-                        OutlinedButton(onClick = onShare, enabled = done) { Text("Share") }
-                        OutlinedButton(onClick = onCopy, enabled = done) { Text("Copy") }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "These checks show what Android lets a normal app see on this phone. " +
+                        "The results decide how the posture and app audit screens are built.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    "Sharing sends settings states and counts only. Anything under " +
+                        "\"On this phone only\" stays here and is never included.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(onClick = onRun, enabled = !state.running) {
+                        Text(if (state.results.isEmpty()) "Run checks" else "Run again")
                     }
-                    if (state.running) {
-                        LinearProgressIndicator(
-                            progress = { state.results.size.toFloat() / state.total.coerceAtLeast(1) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Text(
-                        "Version $versionName",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    val done = state.finishedAtEpochSeconds != null
+                    OutlinedButton(onClick = onShare, enabled = done) { Text("Share") }
+                    OutlinedButton(onClick = onCopy, enabled = done) { Text("Copy") }
+                }
+                if (state.running) {
+                    LinearProgressIndicator(
+                        progress = { state.results.size.toFloat() / state.total.coerceAtLeast(1) },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
+                Text(
+                    "Version $versionName",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            items(state.results, key = { it.id }) { result -> ProbeCard(result) }
         }
+        items(state.results, key = { it.id }) { result -> ProbeCard(result) }
     }
 }
 

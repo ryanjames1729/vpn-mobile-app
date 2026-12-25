@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Installs a signed APK on a headless Android emulator, launches it, taps
-# "Run checks", and fails if the app crashes or the diagnostics never finish.
+# Installs a signed APK on a headless Android emulator and drives it:
 #
-# This catches what unit tests cannot: a crash on start, or code removed by
-# the release build's minifier. An emulator is not the real phone, so the
-# probe results it prints are not the answers the plan needs; those come from
-# the Pixel.
+#   1. The Posture screen appears with all 13 items and a score.
+#   2. Changing a setting behind the app's back (Private DNS) turns that item
+#      to "Fail" after "Check again", and back to "Pass" when it is restored.
+#   3. Tapping a failing item opens the Settings app.
+#   4. On the Diagnostics tab, "Run checks" finishes all 14 probes.
+#
+# This catches what unit tests cannot: a crash on start, code removed by the
+# release build's minifier, and a screen that does not follow the phone's real
+# settings. An emulator is not the real phone, so the states it shows are not
+# the owner's; acceptance check 7 is still run by hand on the Pixel.
 #
 # Needs ANDROID_HOME, hardware virtualization (KVM), and python3.
 # Usage: emulator-smoke-test.sh <signed.apk>
@@ -104,30 +109,210 @@ fail() {
 
 "$adb" shell pidof "$package" >/dev/null || fail "the app is not running after launch"
 
-# Find the "Run checks" button on screen and tap its centre.
-tap_text() {
-  local text="$1" coords
-  "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null
-  "$adb" pull /sdcard/ui.xml "$work/ui.xml" >/dev/null
-  coords="$(python3 - "$work/ui.xml" "$text" <<'PY'
+check_no_crash() {
+  if [[ "$("$adb" logcat -d -s AndroidRuntime:E)" == *"FATAL EXCEPTION"* ]]; then
+    fail "the app crashed"
+  fi
+}
+
+# How many times the posture checks have finished since the log was cleared.
+posture_runs() {
+  "$adb" logcat -d -s homeshield:I | grep -c 'posture finished' || true
+}
+
+last_posture_line() {
+  "$adb" logcat -d -s homeshield:I | grep -o 'posture finished.*' | tail -n 1 || true
+}
+
+# Waits until the posture checks have finished more than $1 times.
+wait_for_posture_run() {
+  local before="$1"
+  for _ in $(seq 1 30); do
+    check_no_crash
+    if (( $(posture_runs) > before )); then
+      return 0
+    fi
+    sleep 2
+  done
+  fail "the posture checks did not finish within 60 seconds"
+}
+
+# Looks on screen for text (or a spoken description). Prints "<x> <y> <state>" for the first match: the
+# centre of the node, and for a posture item the state shown with it ("Pass",
+# "Fail" or "Check manually"), or "-" when none is shown.
+#   locate exact <text>      the node's text is exactly <text>
+#   locate contains <text>   the node's text contains <text>
+#   locate item <title>      the posture item with this title
+locate() {
+  "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1
+  "$adb" pull /sdcard/ui.xml "$work/ui.xml" >/dev/null 2>&1 || return 1
+  python3 - "$work/ui.xml" "$1" "$2" <<'PY'
 import re, sys
 import xml.etree.ElementTree as ET
-path, wanted = sys.argv[1], sys.argv[2]
-for node in ET.parse(path).iter("node"):
-    if node.get("text") == wanted:
-        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
-        print((x1 + x2) // 2, (y1 + y2) // 2)
-        break
+path, how, wanted = sys.argv[1:4]
+states = ("Pass", "Fail", "Check manually")
+def label(node):
+    # A node that speaks for a group carries its words as a description.
+    return node.get("text") or node.get("content-desc") or ""
+texts = [n for n in ET.parse(path).iter("node") if label(n)]
+for i, node in enumerate(texts):
+    text = label(node)
+    if how == "exact":
+        match = text == wanted
+    elif how == "contains":
+        match = wanted in text
+    else:
+        # A posture item's title: a node of its own, or part of a card that
+        # Android reports as one item starting with its state.
+        merged = re.match(r"(?:%s)\W+%s" % ("|".join(states), re.escape(wanted)), text)
+        match = text == wanted or merged is not None
+    if not match:
+        continue
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+    # The state is either part of the same node (when Android reports a card
+    # as one item) or the text node just before the title.
+    state = next((s for s in states if text.startswith(s)), None)
+    if state is None and i > 0 and label(texts[i - 1]) in states:
+        state = label(texts[i - 1])
+    print((x1 + x2) // 2, (y1 + y2) // 2, state or "-")
+    sys.exit(0)
+sys.exit(1)
 PY
-)"
-  [[ -n "$coords" ]] || return 1
-  # shellcheck disable=SC2086 # two numbers, meant to be split
-  "$adb" shell input tap $coords
 }
+
+scroll_to_top() {
+  for _ in 1 2 3 4 5 6; do
+    "$adb" shell input swipe 540 700 540 1900 100
+  done
+  sleep 1
+}
+
+# Scrolls down from the top until the text is on screen, then prints what
+# locate prints. Returns 1 if it is not found.
+find_on_screen() {
+  local how="$1" text="$2" found y
+  scroll_to_top
+  for _ in $(seq 1 20); do
+    if found="$(locate "$how" "$text")"; then
+      y="$(cut -d' ' -f2 <<<"$found")"
+      # Away from the title bar and the bottom edge, so a tap lands on it.
+      if (( y > 500 && y < 2100 )); then
+        echo "$found"
+        return 0
+      fi
+    fi
+    "$adb" shell input swipe 540 1500 540 1000 300
+    sleep 1
+  done
+  return 1
+}
+
+tap() {
+  local found="$1" x y
+  x="$(cut -d' ' -f1 <<<"$found")"
+  y="$(cut -d' ' -f2 <<<"$found")"
+  "$adb" shell input tap "$x" "$y"
+}
+
+# The state shown for one posture item.
+item_state() {
+  local found
+  found="$(find_on_screen item "$1")" || fail "the posture item \"$1\" is not on screen"
+  cut -d' ' -f3- <<<"$found"
+}
+
+check_again() {
+  local before found
+  before="$(posture_runs)"
+  found="$(find_on_screen exact "Check again")" || fail "could not find the Check again button"
+  tap "$found"
+  wait_for_posture_run "$before"
+}
+
+# --- 1. The Posture screen -------------------------------------------------
+
+wait_for_posture_run 0
+first="$(last_posture_line)"
+echo "$first"
+[[ "$first" == *"items=13 "* ]] || fail "expected 13 posture items"
+find_on_screen contains "out of 100" >/dev/null || fail "the Posture screen shows no score"
+
+# adb is how this test talks to the emulator, so USB debugging is on here.
+usb="$(item_state "USB debugging")"
+[[ "$usb" == "Fail" ]] || fail "USB debugging is on, but the item shows \"$usb\""
+
+# --- 2. The screen follows a setting changed outside the app ---------------
+
+dns_before="$("$adb" shell settings get global private_dns_mode | tr -d '\r')"
+restore_dns() {
+  if [[ "$dns_before" == "null" || -z "$dns_before" ]]; then
+    "$adb" shell settings delete global private_dns_mode >/dev/null
+  else
+    "$adb" shell settings put global private_dns_mode "$dns_before"
+  fi
+}
+
+dns="$(item_state "Private DNS")"
+[[ "$dns" == "Pass" ]] || fail "Private DNS is \"$dns_before\", but the item shows \"$dns\""
+
+"$adb" shell settings put global private_dns_mode hostname
+check_again
+dns="$(item_state "Private DNS")"
+after="$(last_posture_line)"
+restore_dns
+[[ "$dns" == "Fail" ]] || fail "a Private DNS provider was set, but the item shows \"$dns\""
+
+fails() { sed -n 's/.* fail=\([0-9]*\) .*/\1/p' <<<"$1"; }
+if (( $(fails "$after") != $(fails "$first") + 1 )); then
+  fail "expected one more failing item after setting a Private DNS provider: \"$first\" then \"$after\""
+fi
+
+check_again
+dns="$(item_state "Private DNS")"
+[[ "$dns" == "Pass" ]] || fail "Private DNS was restored, but the item shows \"$dns\""
+echo "posture: Private DNS item went Pass, Fail, Pass as the setting changed"
+
+# --- 3. Tapping a failing item opens Settings ------------------------------
+
+top_activity() {
+  "$adb" shell dumpsys activity activities | grep -E 'topResumedActivity|mResumedActivity' || true
+}
+
+if "$adb" shell pm path com.android.settings >/dev/null 2>&1; then
+  before="$(posture_runs)"
+  found="$(find_on_screen item "USB debugging")" || fail "the USB debugging item is not on screen"
+  tap "$found"
+  opened=""
+  for _ in $(seq 1 10); do
+    if [[ "$(top_activity)" == *com.android.settings* ]]; then
+      opened=1
+      break
+    fi
+    sleep 1
+  done
+  [[ -n "$opened" ]] || fail "tapping the USB debugging item did not open Settings"
+  echo "posture: tapping the USB debugging item opened $(top_activity | grep -o 'com.android.settings[^ }]*' | head -n 1 || true)"
+
+  # Back to the app, which must check again by itself.
+  "$adb" shell input keyevent KEYCODE_BACK
+  wait_for_posture_run "$before"
+  echo "posture: the checks ran again on return from Settings"
+else
+  echo "posture: this emulator image has no Settings app, so opening it was not tested"
+fi
+check_no_crash
+
+# --- 4. The Diagnostics tab ------------------------------------------------
+
+# The tabs sit in the top bar, so there is nothing to scroll to.
+found="$(locate exact "Diagnostics")" || fail "could not find the Diagnostics tab"
+tap "$found"
+sleep 2
 
 tapped=""
 for _ in $(seq 1 6); do
-  if tap_text "Run checks"; then
+  if found="$(locate exact "Run checks")"; then
+    tap "$found"
     tapped=1
     break
   fi
@@ -137,10 +322,7 @@ done
 
 finished=""
 for _ in $(seq 1 30); do
-  crash_log="$("$adb" logcat -d -s AndroidRuntime:E)"
-  if [[ "$crash_log" == *"FATAL EXCEPTION"* ]]; then
-    fail "the app crashed"
-  fi
+  check_no_crash
   finished="$("$adb" logcat -d -s homeshield:I | grep -o 'diagnostics finished.*' | tail -n 1 || true)"
   [[ -n "$finished" ]] && break
   sleep 3
@@ -153,4 +335,4 @@ echo "$finished"
 if [[ "$finished" != *"results=14 "* ]]; then
   fail "expected 14 probe results"
 fi
-echo "smoke test passed: the release build starts and all probes complete without a crash"
+echo "smoke test passed: the release build starts, the Posture screen follows the phone's settings, and all probes complete without a crash"
