@@ -169,4 +169,28 @@ class ReportTest {
         val plain = audit(FakeInstalledApps(apps = Read.Ok((apps().apps as Read.Ok).value + play("another")), accessibilityApi = Read.Ok(setOf("com.example.drawer"))))
         assertEquals(base.changeDigest(), buildReport(posture, plain, "0.3.0", 37, "2026-12-05", 1_000).changeDigest())
     }
+
+    @Test
+    fun `the change digest follows the score and each state by itself, and not the order things are listed in`() {
+        val base = example()
+        val items = base.posture.items
+        assertNotEquals(base.changeDigest(), base.copy(posture = base.posture.copy(score = base.posture.score - 1)).changeDigest())
+        val oneState = items.mapIndexed { i, item -> if (i == 0) item.copy(state = if (item.state == "pass") "fail" else "pass") else item }
+        assertNotEquals(base.changeDigest(), base.copy(posture = base.posture.copy(items = oneState)).changeDigest())
+
+        assertTrue(items.size > 1 && base.apps.risky.size > 1)
+        val shuffled = base.copy(
+            posture = base.posture.copy(items = items.reversed()),
+            apps = base.apps.copy(risky = base.apps.risky.reversed().map { it.copy(access = it.access.reversed()) }),
+        )
+        assertEquals(base.changeDigest(), shuffled.changeDigest())
+    }
+
+    @Test
+    fun `no more apps are named than the server keeps`() {
+        val many = audit(FakeInstalledApps(apps = Read.Ok((1..MAX_RISKY_APPS + 5).map { adb("tool$it") })))
+        val report = buildReport(PostureRunner.run(phone()), many, "0.3.0", 37, "2026-12-05", 1_000)
+        assertEquals(MAX_RISKY_APPS, report.apps.risky.size)
+        assertEquals(MAX_RISKY_APPS + 5, report.apps.total)
+    }
 }

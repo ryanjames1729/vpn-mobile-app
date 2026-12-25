@@ -124,6 +124,11 @@ class CheckInRulesTest {
         assertEquals(emptyList<String>(), notices(history = never, now = enrolledAt + 3 * hour))
         assertEquals(listOf(NOTICE_CHECKIN_FAILING), notices(history = never, now = enrolledAt + 4 * hour))
 
+        // On a phone enrolled long ago the three hours run from the last accepted report, not from the enrollment.
+        val lately = history(success = enrolledAt + 100 * hour, attempt = enrolledAt + 101 * hour, ok = false)
+        assertEquals(emptyList<String>(), notices(history = lately, now = enrolledAt + 102 * hour))
+        assertEquals(listOf(NOTICE_CHECKIN_FAILING), notices(history = lately, now = enrolledAt + 103 * hour + 1))
+
         // A long gap with no attempt at all (phone off) is not a failure, and a success ends one.
         assertEquals(emptyList<String>(), notices(history = history(success = enrolledAt, attempt = null), now = enrolledAt + 30 * hour))
         val recovered = history(success = enrolledAt, attempt = enrolledAt + 29 * hour, ok = true)

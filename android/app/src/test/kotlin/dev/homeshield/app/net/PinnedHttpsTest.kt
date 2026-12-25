@@ -16,7 +16,19 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.security.KeyStore
 import java.security.SecureRandom
+import java.lang.reflect.Proxy
+import java.net.Socket
+import java.security.cert.Certificate
+import java.security.cert.CertificateException
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
+import java.util.Base64
+import javax.net.ssl.SSLEngine
+import javax.net.ssl.SSLPeerUnverifiedException
+import javax.net.ssl.SSLSession
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -156,6 +168,51 @@ class PinnedHttpsTest {
         server.stop()
         val error = assertThrows(IOException::class.java) { PinnedHttps(server.pin).post(server.url + "/v1/checkin", emptyMap(), body) }
         assertFalse(isPinMismatch(error))
+    }
+
+    private fun exampleCertificate(): X509Certificate {
+        val example = Json.parseToJsonElement(File("../../testdata/pin-example.json").readText()).jsonObject
+        val der = Base64.getDecoder().decode(example.getValue("certificate_der_base64").jsonPrimitive.content)
+        return CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate
+    }
+
+    /** A finished TLS session whose only answer is the certificates the other side showed. */
+    private fun session(peer: () -> Array<Certificate>): SSLSession =
+        Proxy.newProxyInstance(javaClass.classLoader, arrayOf(SSLSession::class.java)) { _, method, _ ->
+            if (method.name == "getPeerCertificates") peer() else throw UnsupportedOperationException(method.name)
+        } as SSLSession
+
+    @Test
+    fun `the trust check accepts the pinned key and nothing else, a missing certificate included`() {
+        val certificate = exampleCertificate()
+        val pinned = PinnedHttps(Hs1.sha256(certificate.publicKey.encoded)).trustManager
+        val other = PinnedHttps(ByteArray(32) { 7 }).trustManager
+
+        pinned.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA")
+        pinned.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA", null as Socket?)
+        pinned.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA", null as SSLEngine?)
+        assertThrows(PinMismatchException::class.java) { other.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA") }
+        assertThrows(PinMismatchException::class.java) { other.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA", null as Socket?) }
+        assertThrows(PinMismatchException::class.java) { other.checkServerTrusted(arrayOf(certificate), "ECDHE_ECDSA", null as SSLEngine?) }
+        // No certificate is not a match.
+        assertThrows(CertificateException::class.java) { pinned.checkServerTrusted(emptyArray(), "ECDHE_ECDSA") }
+        assertThrows(CertificateException::class.java) { pinned.checkServerTrusted(null, "ECDHE_ECDSA") }
+        // The app is never the server side of a connection, and vouches for no authority.
+        assertThrows(CertificateException::class.java) { pinned.checkClientTrusted(arrayOf(certificate), "EC") }
+        assertEquals(0, pinned.acceptedIssuers.size)
+    }
+
+    @Test
+    fun `the check on the finished session asks for the pinned key again, whatever name was dialled`() {
+        val certificate = exampleCertificate()
+        val pinned = PinnedHttps(Hs1.sha256(certificate.publicKey.encoded)).verifier
+        val other = PinnedHttps(ByteArray(32) { 7 }).verifier
+
+        assertTrue(pinned.verify("10.8.0.1", session { arrayOf(certificate) }))
+        assertTrue(pinned.verify("anything.example", session { arrayOf(certificate) }))
+        assertFalse(other.verify("10.8.0.1", session { arrayOf(certificate) }))
+        assertFalse(pinned.verify("10.8.0.1", session { emptyArray() }))
+        assertFalse(pinned.verify("10.8.0.1", session { throw SSLPeerUnverifiedException("no certificate") }))
     }
 
     @Test

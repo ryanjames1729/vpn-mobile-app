@@ -59,7 +59,9 @@ jobs:
 
       # The debug build has its own package name, so the test can install it
       # next to the release build as a stand-in for a sideloaded app.
-      - name: Build a release APK signed with a throwaway key, and a debug APK
+      # The "smoke" build is the release build plus the Local Network permission.
+      # The test needs it to reach a server on the emulator's ordinary network.
+      - name: Build release and smoke APKs signed with a throwaway key, and a debug APK
         working-directory: android
         run: |
           # This key exists only for this job. It is never the real signing key.
@@ -67,7 +69,7 @@ jobs:
           keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/smoke.p12" -alias homeshield \
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=homeshield smoke test" -storepass "$password"
           HS_KEYSTORE_FILE="$RUNNER_TEMP/smoke.p12" HS_KEYSTORE_PASSWORD="$password" \
-            ./gradlew --no-daemon :app:assembleRelease :app:assembleDebug
+            ./gradlew --no-daemon :app:assembleRelease :app:assembleSmoke :app:assembleDebug
 
       - name: Launch on the emulator and run the checks
         run: >
@@ -75,3 +77,4 @@ jobs:
           android/app/build/outputs/apk/release/app-release.apk
           android/app/build/outputs/apk/debug/app-debug.apk
           "$RUNNER_TEMP/homeshield-api"
+          android/app/build/outputs/apk/smoke/app-smoke.apk

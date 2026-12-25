@@ -58,7 +58,7 @@ class PinnedHttps(pin: ByteArray) : Transport {
     // Lint warns about any hand-written trust manager, because most of them
     // accept everything. This one accepts less than the default: one key.
     @SuppressLint("CustomX509TrustManager")
-    private val trustManager = object : X509ExtendedTrustManager() {
+    internal val trustManager = object : X509ExtendedTrustManager() {
         private fun check(chain: Array<out X509Certificate>?) {
             val leaf = chain?.firstOrNull() ?: throw CertificateException("the server sent no certificate")
             if (!matches(leaf)) throw PinMismatchException()
@@ -83,7 +83,7 @@ class PinnedHttps(pin: ByteArray) : Transport {
      * is not what identifies it; the key is, so the key is checked again on
      * the session that was actually set up.
      */
-    private val verifier = HostnameVerifier { _, session ->
+    internal val verifier = HostnameVerifier { _, session ->
         try {
             (session.peerCertificates.firstOrNull() as? X509Certificate)?.let(::matches) ?: false
         } catch (e: SSLException) {

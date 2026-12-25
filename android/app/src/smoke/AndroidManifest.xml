@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Only in the "smoke" build, which exists for scripts/emulator-smoke-test.sh
+  and is never released. On an emulator the test server is on the ordinary
+  local network, which Android 17 closes to apps without this permission. On
+  the owner's phone the server is reached through the VPN, and the released
+  app does not ask for it (docs/ARCHITECTURE.md section 8.2).
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
+</manifest>

@@ -197,4 +197,13 @@ class SigningTest {
         val empty = RequestSigner({ ByteArray(0) }, { clock })
         assertThrows(IllegalStateException::class.java) { empty.headers("POST", "/v1/checkin", device, ByteArray(0)) }
     }
+
+    @Test
+    fun `a clock at or before 1970 signs nothing`() {
+        // The server reads the time as plain digits; a minus sign or a zero would only be refused there.
+        for (broken in listOf(0L, -1L, -1_798_000_000L)) {
+            clock = broken
+            assertThrows(IllegalArgumentException::class.java) { signer.headers("POST", "/v1/checkin", device, ByteArray(0)) }
+        }
+    }
 }

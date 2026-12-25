@@ -56,6 +56,12 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.findByName("release")
         }
+        // The release build plus the Local Network permission (src/smoke), for the
+        // emulator test only. It is never released: the release workflow builds "release".
+        create("smoke") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
     }
 
     compileOptions {

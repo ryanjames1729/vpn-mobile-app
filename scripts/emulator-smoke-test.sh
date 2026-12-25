@@ -29,17 +29,22 @@
 # the owner's; acceptance check 7 is still run by hand on the Pixel.
 #
 # Needs ANDROID_HOME, hardware virtualization (KVM), and python3.
-# Usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api]
+# Usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api [local-network.apk]]
 #   <second.apk> is any other app, installed during the test to stand in for
 #   a sideloaded one. CI passes the debug build, which has its own package name.
 #   [homeshield-api] is the server program built from server/api. Without it,
 #   step 7 is skipped.
+#   [local-network.apk] is the same app as <signed.apk>, signed with the same
+#   key, plus Android's Local Network permission (the "smoke" build). Step 7
+#   installs it over <signed.apk> if the app cannot reach the server without
+#   that permission, which is the case on an emulator: see step 7.
 set -euo pipefail
 
-usage="usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api]"
+usage="usage: emulator-smoke-test.sh <signed.apk> <second.apk> [homeshield-api [local-network.apk]]"
 apk="${1:?$usage}"
 second_apk="${2:?$usage}"
 api="${3:-}"
+local_network_apk="${4:-}"
 sdk="${ANDROID_HOME:?ANDROID_HOME is not set}"
 image="system-images;android-37.2;aosp_atd;x86_64"
 avd="hs-smoke"
@@ -719,20 +724,30 @@ if [[ -n "$api" ]]; then
     # Android 17 keeps apps off the local network unless they hold a permission homeshield does not
     # ask for. On the owner's phone the server is reached through the VPN, which that rule leaves
     # alone. Here it is reached over the emulator's ordinary network, so the rule is lifted for the test.
-    echo "server: not reachable over the emulator's local network; lifting Android's local-network restriction for the test"
-    "$adb" shell am compat disable RESTRICT_LOCAL_NETWORK "$package" || true
-    # Android applies the change to an app's network access when the phone starts.
-    "$adb" reboot
-    sleep 10
-    wait_for_boot
-    "$adb" logcat -G 16M || true
-    sleep 10
+    # Android 17 keeps apps off the local network unless they hold the Local Network permission,
+    # which homeshield does not ask for: on the owner's phone the server is reached through the
+    # VPN, which that rule leaves alone. Here the server is on the emulator's ordinary network.
+    echo "server: the app cannot reach the server over the emulator's ordinary network"
+    # Is it Android's rule, or something in homeshield? Another app, with nothing of homeshield's
+    # networking in it, tries the same connection.
+    timeout 180 "$adb" install "$second_apk" >/dev/null
+    if "$adb" shell "run-as $second_package nc -w 5 10.0.2.2 $server_port </dev/null" >/dev/null 2>&1; then
+      echo "server: another app without the permission CAN open the connection, so the cause is in homeshield"
+    else
+      echo "server: another app without the permission cannot open the connection either: Android's local-network rule"
+    fi
+    timeout 60 "$adb" uninstall "$second_package" >/dev/null
+    [[ -n "$local_network_apk" ]] || fail "the app cannot reach the server, and no build with the Local Network permission was given"
+    echo "server: installing the same build with the Local Network permission, for the rest of this test"
+    timeout 180 "$adb" install -r "$local_network_apk" >/dev/null
+    "$adb" shell pm grant "$package" android.permission.ACCESS_LOCAL_NETWORK
+    sleep 2
     timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
-    wait_for_posture_run 0
+    sleep 5
     open_server_tab
     enroll_through_the_screen
   else
-    echo "server: reachable over the emulator's network without lifting any restriction"
+    echo "server: reachable over the emulator's network without the Local Network permission"
   fi
   [[ "$enroll_word" == "accepted" ]] || fail "enrollment ended as \"$enroll_word\""
   on_screen exact "Enrolled as smoke-phone" || fail "the server accepted the enrollment, but the screen does not say so"

@@ -76,6 +76,14 @@ class EnrollLinkTest {
     }
 
     @Test
+    fun `a link longer than any real one is refused whatever it holds`() {
+        // Zeros in front of the port are the one way to make an otherwise good link long.
+        val padded = TestLinks.link(url = "https://10.8.0.1:" + "0".repeat(MAX_LINK_LENGTH) + "8443")
+        assertTrue(parseEnrollLink(padded) is ParsedLink.Bad)
+        assertEquals("https://10.8.0.1:8443", ok(TestLinks.link(url = "https://10.8.0.1:008443")).serverUrl)
+    }
+
+    @Test
     fun `private address ranges are exact`() {
         assertTrue(isPrivateIpv4("10.0.0.0") && isPrivateIpv4("10.255.255.255"))
         assertTrue(isPrivateIpv4("172.16.0.0") && isPrivateIpv4("172.31.255.255"))
