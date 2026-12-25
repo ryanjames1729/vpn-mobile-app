@@ -291,7 +291,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 - TalkBack and large font sizes were considered in the layout (states are words, not only colours; each card is one item) but not tried.
 
 **Carried forward:**
-- M10: the accessibility question from M3 is still open and belongs to the app audit.
+- M10: the accessibility question from M3 is still open and belongs to the app audit. (M10 built the steps that settle it; it stays open until they are run on the Pixel.)
 - M11: a report needs a score from 0 to 100, and the app has none when nothing is readable. Decide what to send then. The checks run only while the app is open; the 15-minute audit worker arrives with check-ins.
 - M6: once always-on VPN is set up, note what the kill-switch item shows.
 
@@ -310,7 +310,42 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread.
 
 ### M10. App audit
-- [ ] Done
+- [x] Built and checked in CI (2026-12-25)
+- [ ] Acceptance check 8 and the local half of check 9 on the Pixel ("Needs you" below)
+
+**Checked:**
+- Unit tests: 37 new ones (108 in the app now), all against a made-up phone. For each of the four app-op kinds: an app is listed when its mode is "allowed" or "default with the permission granted", and not when it only asked or was switched off. Accessibility is read two ways and joined. Where an app came from: Play, preinstalled, a file, `adb`, another installer (named), and no record.
+- **What cannot be read is never shown as "none".** One refused mode turns that kind into "N asked" and lists every app that asked. A kind that cannot be read at all says "could not be read". An app whose source is refused counts as "no record", not as from Play. If the list of apps itself is refused there is no audit, not an empty one.
+- New apps: the first look reports nothing; an update is not new; a removal is not new; a reinstall is; a list less than half as long as the last one is not believed. The wording of the notification is tested, including the order (sideloaded first) and the cut at five apps.
+- **Do the tests really test it?** 89 rules were broken one at a time in a scratch copy (a refused read shown as "none", an app that only asked shown as holding access, preinstalled apps counted as sideloaded, the first look announcing every app, the same app announced after removal, and so on). The tests failed for all 89.
+- A test holds the words sent to the server later (`accessibility`, `adb` and so on) to the pattern the server accepts, and the list of what a check-in may name to ARCHITECTURE.md section 5.1.
+- On an Android 17 emulator in CI, with the minified release build: see "Emulator" below.
+- Lint: no findings. The APK now has 10 permissions, all documented; the new one is `POST_NOTIFICATIONS`.
+
+**Found while checking, and fixed:**
+- An app chooses its own name, and the notification puts that name next to homeshield's own words. A name with a line break in it could have posed as a second line ("From the Play Store"). Names are now cut to one line of 40 characters with line breaks and invisible characters removed, and the package name is always shown beside them.
+- My first version of the list for the server left out preinstalled apps even when they hold access. The architecture says to name any app that holds access, and the server's baseline already keeps those quiet, so it now follows the document.
+
+**Different from the plan:**
+- The package list is kept in `SharedPreferences`, not DataStore. It is one set of names that a background job must have on disk before it ends; a synchronous write does that without another library. ARCHITECTURE.md section 8.1 says so.
+- The `notify` package was planned for M11. The new-app notification needs it now, so it was created here with one channel.
+- Two things the posture checks and the audit both need (a value-or-refusal type and the app-op rule) moved to a small shared package, `device`. The install-source rules moved from `diagnostics` to `audit`. The Diagnostics screen is unchanged.
+- A notification is raised for every new app, including ones from the Play Store, as must-have 3 says ("any newly installed app"). If that proves noisy it can be narrowed, but that would be a scope change.
+- The server's alert text will print the source word as sent (for example "new, from local_file"). The words are listed in ARCHITECTURE.md section 5.1; the server accepts them as they are.
+- Size: 16 files added, 2 moved and 17 changed, plus documents. The plan named the `audit` folder (four parts), one screen, one worker and tests, roughly 9 files. The extra ones are the shared `device` type, the notification code and its icon, a view model, a made-up phone for the tests, and the split of the audit into the part that reads the phone and the part that judges. Under double, but close to it.
+
+**Not tested:**
+- Anything on the Pixel. In particular, **whether the accessibility and device admin lists show another app's entry on your phone** is still not known (both were empty in M3 while Settings showed two accessibility entries as on). The screen says so on those two cards; the steps in SETUP.md settle it.
+- Whether the app-op rule gives the same counts as Settings on your phone. In M3 it gave 5 "allowed" plus 7 "granted" for Display over other apps against "roughly 25" seen in Settings, which is why check 8 asks for both numbers.
+- The background job finding a new app while homeshield is closed. The comparison it runs is the same code the emulator test exercises with the app open, but the 15-minute job itself was not waited for in CI.
+- The notification as a person sees it: its look, the lock screen version, and a tap on it. CI checks that Android holds the notification and that starting the app the way the notification does shows the Apps tab.
+- Opening an app's page or a "Compare with Settings" page: the emulator image has no Settings app.
+- Android's own permission prompt for notifications; CI grants the permission with `adb`.
+
+**Carried forward:**
+- M11: the check-in sends `riskyApps` (already built and tested) and the total count. The 15-minute job then also recomputes posture and asks for an immediate check-in on a change. Local notifications for "VPN down" and "kill switch off" use the `notify` package.
+- M11: decide whether Play Store installs should keep raising a local notification once server alerts exist.
+- If check 8 shows the accessibility or device admin reading does not see other apps, those two cards change to "cannot be read on this phone, check in Settings", and the limit goes into THREAT-MODEL.md.
 
 **Goal:** must-have 3.
 

@@ -44,7 +44,9 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0"
 
-      - name: Build a release APK signed with a throwaway key
+      # The debug build has its own package name, so the test can install it
+      # next to the release build as a stand-in for a sideloaded app.
+      - name: Build a release APK signed with a throwaway key, and a debug APK
         working-directory: android
         run: |
           # This key exists only for this job. It is never the real signing key.
@@ -52,7 +54,10 @@ jobs:
           keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/smoke.p12" -alias homeshield \
             -keyalg RSA -keysize 2048 -validity 2 -dname "CN=homeshield smoke test" -storepass "$password"
           HS_KEYSTORE_FILE="$RUNNER_TEMP/smoke.p12" HS_KEYSTORE_PASSWORD="$password" \
-            ./gradlew --no-daemon :app:assembleRelease
+            ./gradlew --no-daemon :app:assembleRelease :app:assembleDebug
 
       - name: Launch on the emulator and run the checks
-        run: scripts/emulator-smoke-test.sh android/app/build/outputs/apk/release/app-release.apk
+        run: >
+          scripts/emulator-smoke-test.sh
+          android/app/build/outputs/apk/release/app-release.apk
+          android/app/build/outputs/apk/debug/app-debug.apk

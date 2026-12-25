@@ -1,5 +1,6 @@
 package dev.homeshield.app.posture
 
+import dev.homeshield.app.device.Read
 import java.time.LocalDate
 
 /** A phone whose every answer a test can set. The defaults describe a well set up phone. */

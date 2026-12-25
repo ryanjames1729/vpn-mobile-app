@@ -1,8 +1,8 @@
 package dev.homeshield.app.posture.checks
 
+import dev.homeshield.app.device.appOpGrantsAccess
 import dev.homeshield.app.posture.Finding
 import dev.homeshield.app.posture.InstallRequester
-import dev.homeshield.app.posture.OpMode
 import dev.homeshield.app.posture.PhoneState
 import dev.homeshield.app.posture.PostureCheck
 import dev.homeshield.app.posture.SettingsLinks
@@ -54,15 +54,7 @@ class UnknownSourcesCheck : PostureCheck {
     }
 
     companion object {
-        /**
-         * The rule Android itself applies: allowed outright, or left on
-         * "default" with the permission granted. The same rule decides
-         * "Allowed" on the Settings page, so the two should agree.
-         */
-        fun mayInstall(app: InstallRequester): Boolean = when (app.mode) {
-            OpMode.ALLOWED -> true
-            OpMode.DEFAULT -> app.permissionGranted
-            else -> false
-        }
+        /** Android's own rule, shared with the app audit so the two cannot disagree. */
+        fun mayInstall(app: InstallRequester): Boolean = appOpGrantsAccess(app.mode, app.permissionGranted)
     }
 }

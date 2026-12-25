@@ -2,9 +2,10 @@ package dev.homeshield.app.posture
 
 /**
  * An intent action that opens a Settings page. [packageName] limits it to one
- * app, for actions that are not part of Android itself.
+ * app, for actions that are not part of Android itself. [data] is the URI
+ * some pages need, such as `package:com.example` for one app's page.
  */
-data class SettingsTarget(val action: String, val packageName: String? = null)
+data class SettingsTarget(val action: String, val packageName: String? = null, val data: String? = null)
 
 /**
  * Where a setting lives: the path to read out to a person, and the pages to
@@ -28,6 +29,13 @@ object SettingsLinks {
     /** Google Play services' own page for Play Protect. Not part of Android's public API. */
     private const val PLAY_PROTECT = "com.google.android.gms.settings.VERIFY_APPS_SETTINGS"
     private const val PLAY_SERVICES = "com.google.android.gms"
+
+    private const val ACCESSIBILITY = "android.settings.ACCESSIBILITY_SETTINGS"
+    private const val NOTIFICATION_LISTENERS = "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"
+    private const val OVERLAY = "android.settings.action.MANAGE_OVERLAY_PERMISSION"
+    private const val USAGE_ACCESS = "android.settings.USAGE_ACCESS_SETTINGS"
+    private const val ALL_FILES = "android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION"
+    private const val APP_DETAILS = "android.settings.APPLICATION_DETAILS_SETTINGS"
 
     /** The fallback the launcher adds after every link's own targets. */
     const val MAIN_SETTINGS = "android.settings.SETTINGS"
@@ -64,6 +72,37 @@ object SettingsLinks {
         "Play Store > your profile picture > Play Protect",
         listOf(SettingsTarget(PLAY_PROTECT, PLAY_SERVICES), SettingsTarget(SECURITY)),
     )
+    val accessibility = SettingsLink(
+        "Settings > Accessibility",
+        listOf(SettingsTarget(ACCESSIBILITY)),
+    )
+    val deviceAdmins = SettingsLink(
+        "Settings > Security & privacy > More security & privacy > Device admin apps",
+        listOf(SettingsTarget(SECURITY)),
+    )
+    val notificationListeners = SettingsLink(
+        "Settings > Notifications > Notification read, reply and control",
+        listOf(SettingsTarget(NOTIFICATION_LISTENERS)),
+    )
+    val overlay = SettingsLink(
+        "Settings > Apps > Special app access > Display over other apps",
+        listOf(SettingsTarget(OVERLAY)),
+    )
+    val usageAccess = SettingsLink(
+        "Settings > Apps > Special app access > Usage access",
+        listOf(SettingsTarget(USAGE_ACCESS)),
+    )
+    val allFiles = SettingsLink(
+        "Settings > Apps > Special app access > All files access",
+        listOf(SettingsTarget(ALL_FILES)),
+    )
+
+    /** The Settings page of one app, where it can be inspected or removed. */
+    fun appDetails(packageName: String, label: String) = SettingsLink(
+        "Settings > Apps > $label",
+        listOf(SettingsTarget(APP_DETAILS, data = "package:$packageName")),
+    )
+
     val theftProtection = SettingsLink(
         "Settings > Security & privacy > Device unlock > Theft protection (or search Settings for \"Theft protection\")",
         listOf(SettingsTarget(SECURITY)),

@@ -157,6 +157,52 @@ When you are done, turn off **Developer options** as well as USB debugging; both
 5. Anything on the screen that disagrees with what Settings shows.
 6. Step 3, once the server from Part B is running.
 
+## The Apps screen (milestone M10)
+
+From release `0.2.0` the app has a third tab, **Apps**, between Posture and Diagnostics. It shows how many apps are installed, the ones that did not come from the Play Store, and seven cards under "High-risk access", one for each kind of access that lets an app see or do far more than an ordinary one. Tapping an app opens that app's page in Settings. Each card has a **Compare with Settings** button that opens the Settings page the card should agree with.
+
+**Install it.** Make release `0.2.0` the same way as `0.1.0` (section 4, with "Use workflow from" set to the branch that holds this milestone), check the download (section 5) and install with `adb install -r` (section 6). Installing over the old version keeps the app's data.
+
+**Allow notifications.** Open the Apps tab. A red card says "Notifications are off". Tap **Allow notifications** and allow them when Android asks. The card goes away. If Android does not ask, the app opens its notification page in Settings; switch notifications on there and go back.
+
+**Acceptance check 8: the lists match Settings.** For each of the seven cards, tap **Compare with Settings** and compare. The number in the card's heading should equal the number of apps Settings shows as on or "Allowed". Apps that came with the phone count too; the card lists the ones you installed first.
+
+| Card | Compare with |
+|---|---|
+| Accessibility | Services that are switched **on** |
+| Device admin | Device admin apps that are switched **on**. The button opens Security & privacy; go to More security & privacy > Device admin apps |
+| Notification access | Apps under "Allowed" |
+| Display over other apps, Usage access, All files access, Install unknown apps | Apps showing "Allowed" |
+
+**Settle the accessibility question.** The Diagnostics run in milestone M3 found no accessibility services, while Settings showed Gemini and Verizon Protect as on. To find out which is right:
+
+1. Look at the Accessibility card first and note what it lists.
+2. In Settings > Accessibility, switch on a built-in service you can easily switch off again. **Accessibility Menu** is a good one: it only adds a button to the screen. Android will ask you to confirm; that is expected.
+3. Go back to homeshield. The Accessibility card should now list it (it is part of "Android Accessibility Suite").
+4. Switch the service off again and check that it leaves the card.
+
+If the card lists it in step 3, the reading works, and Gemini and Verizon Protect are simply not accessibility services that are switched on. If it does not, Android is hiding other apps' services from homeshield and the card cannot be relied on; say so and the card will be changed to say that plainly.
+
+**Acceptance check 9, the half that needs no server: a new app.**
+
+1. Pick a harmless app to install from a file. F-Droid's own site offers small open-source apps as APK files; a simple calculator or note app is enough. Download the APK to your computer. Check where it comes from as you would for any software.
+2. Leave homeshield open on the Apps tab and install the APK from the computer with `adb install the-file.apk` (USB debugging on, as in section 6). With Advanced Protection on, installing from a file on the phone itself is blocked, which is why this uses `adb`.
+3. Within a few seconds a notification should say "New app installed:" with the app's name, and the Apps tab should list it under "Installed in the last 7 days" and "Not from the Play Store", marked **Sideloaded: installed from a computer over adb**.
+4. Tap the notification: it should open the Apps tab.
+5. To test the background check as well, uninstall the app, close homeshield (swipe it away from the recent apps), install the APK again, and leave the phone alone. A notification should arrive within about 15 minutes; Android may take longer if the phone is idle. Note how long it took.
+6. Uninstall the test app, and turn USB debugging and Developer options off again.
+
+Installing an app from the Play Store raises the same notification, saying "From the Play Store". That is intended: must-have 3 asks for an alert on any newly installed app.
+
+## What to report back for M10
+
+1. For each of the seven cards: "matches", or what differs (the two numbers are enough).
+2. The accessibility test: did the service you switched on appear in the card, and leave it again?
+3. The new-app test: did the notification arrive with the app open, was the app marked as sideloaded, and did tapping the notification open the Apps tab?
+4. The background test (step 5): did a notification arrive, and after how long?
+5. Under "Not from the Play Store", one app was installed by Chrome in the M3 run. Is it a web app you added to the home screen?
+6. Anything on the screen that is wrong or hard to read.
+
 # Part B: the server on Oracle Cloud (interim)
 
 This puts the server on a free Oracle Cloud VM until the MacBook is ready. It is staging: when the server moves home, the VM and its disk are deleted and everything is set up fresh (SCOPE.md, "Interim cloud host: rules").

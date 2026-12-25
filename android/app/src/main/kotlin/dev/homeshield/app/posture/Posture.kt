@@ -1,5 +1,7 @@
 package dev.homeshield.app.posture
 
+import dev.homeshield.app.device.Read
+
 /**
  * The result of one check. [wire] is the word sent to the server in a
  * check-in (docs/ARCHITECTURE.md section 5.1).

@@ -1,12 +1,7 @@
 package dev.homeshield.app.posture
 
+import dev.homeshield.app.device.Read
 import java.time.LocalDate
-
-/** A value read from the phone, or the reason it could not be read. */
-sealed interface Read<out T> {
-    data class Ok<T>(val value: T) : Read<T>
-    data class Refused(val reason: String) : Read<Nothing>
-}
 
 /** Android's lock screen strength buckets. */
 enum class LockComplexity { NONE, LOW, MEDIUM, HIGH }
@@ -24,19 +19,11 @@ data class RootIndicators(val suBinaries: Int, val testKeysBuild: Boolean)
 data class InstallRequester(
     val label: String,
     val packageName: String,
-    /** The app-op mode, one of [OpMode]. */
+    /** The app-op mode, one of [dev.homeshield.app.device.OpMode]. */
     val mode: Int,
     /** Whether the package manager reports the permission itself as granted. */
     val permissionGranted: Boolean,
 )
-
-/** The values of `AppOpsManager.MODE_*`, repeated so the checks need no Android class. */
-object OpMode {
-    const val ALLOWED = 0
-    const val IGNORED = 1
-    const val ERRORED = 2
-    const val DEFAULT = 3
-}
 
 /**
  * Everything the posture checks ask the phone. The real implementation is

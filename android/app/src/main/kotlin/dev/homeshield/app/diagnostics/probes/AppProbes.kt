@@ -11,13 +11,13 @@ import android.content.pm.PackageManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import androidx.core.app.NotificationManagerCompat
+import dev.homeshield.app.audit.classifyInstallSource
+import dev.homeshield.app.audit.isSideloaded
 import dev.homeshield.app.diagnostics.ModeTally
 import dev.homeshield.app.diagnostics.Probe
 import dev.homeshield.app.diagnostics.ProbeResult
 import dev.homeshield.app.diagnostics.ProbeStatus
 import dev.homeshield.app.diagnostics.attempt
-import dev.homeshield.app.diagnostics.classifyInstallSource
-import dev.homeshield.app.diagnostics.isSideloaded
 
 private fun PackageInfo.isSystem(): Boolean =
     ((applicationInfo?.flags ?: 0) and ApplicationInfo.FLAG_SYSTEM) != 0

@@ -1,9 +1,9 @@
 package dev.homeshield.app.posture.checks
 
+import dev.homeshield.app.device.Read
 import dev.homeshield.app.posture.Finding
 import dev.homeshield.app.posture.PhoneState
 import dev.homeshield.app.posture.PostureCheck
-import dev.homeshield.app.posture.Read
 import dev.homeshield.app.posture.SettingsLink
 import dev.homeshield.app.posture.SettingsLinks
 import dev.homeshield.app.posture.Severity

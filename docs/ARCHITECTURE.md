@@ -284,7 +284,7 @@ Responses are not signed. Their authenticity rests on the pinned TLS connection.
         "package": "com.example.app",
         "access": ["accessibility", "overlay"],
         "access_basis": "granted",
-        "source": "sideload"
+        "source": "local_file"
       }
     ]
   }
@@ -293,7 +293,16 @@ Responses are not signed. Their authenticity rests on the pinned TLS connection.
 
 **Data minimization.** The phone sends the names of apps only when they hold high-risk access or came from outside Play. The full inventory stays on the phone; only its count is sent. No location, no network names, no phone number, no hardware identifiers, no device model.
 
-`access_basis` is `granted` when the phone could read the real grant state and `requested` when it could only see the manifest. The M3 device probe decides which is possible.
+`access_basis` is `granted` when the phone could read the real grant state and `requested` when it could only see the manifest. It is required whenever `access` is not empty. An entry has one basis: if any of an app's kinds could only be read as "requested", the whole entry says `requested`.
+
+The words the phone uses, fixed by a unit test in the app:
+
+| Field | Values |
+|---|---|
+| `access` | `accessibility`, `device_admin`, `notification_listener`, `overlay`, `usage_access`, `all_files`, `install_packages` |
+| `source` | `play`, `other_installer` (another store, a browser, a management tool), `local_file`, `adb`, `preinstalled`, `unknown` (Android has no record) |
+
+An app is named when its source is anything but `play` or `preinstalled`, or when it holds any of the seven kinds of access. A preinstalled app that holds access is therefore named. The server treats the first report as a baseline, so the ones that come with the phone raise no alert; one that gains access later does.
 
 ### 5.2 Response
 
@@ -307,7 +316,7 @@ Responses are not signed. Their authenticity rests on the pinned TLS connection.
 
 | Worker | Period | Network | Does |
 |---|---|---|---|
-| Audit | 15 minutes (the Android minimum) | None | Recomputes posture and the app snapshot, compares with the last one, raises local notifications, and requests an immediate check-in if something changed |
+| Audit | 15 minutes (the Android minimum) | None | Compares the installed apps with the last list and raises a local notification for new ones (built in M10). From M11 it also recomputes posture and requests an immediate check-in if something changed |
 | Check-in | `interval_seconds`, default 1 hour | Connected | Sends the current report |
 
 Android may delay background work for apps that are rarely opened. The M3 probe measures the real cadence, and the missed-check-in threshold (12 hours) is deliberately loose for that reason.
@@ -370,15 +379,18 @@ One Gradle module. Kotlin, Jetpack Compose, Material 3. minSdk 34, compileSdk an
 |---|---|
 | `diagnostics` | The M3 device probes and their JSON export |
 | `posture` | One class per check behind a common interface; scoring |
-| `audit` | App inventory, high-risk access detection, install source, snapshot diff |
+| `device` | The types shared by everything that reads the phone: a value or the reason it was refused, and the rule for app-op permissions |
+| `audit` | App inventory, high-risk access detection, install source, the stored package list and its comparison |
 | `enroll` | Deep-link handling, arming window, confirmation, key generation |
 | `net` | Pinned TLS client, request signer |
 | `work` | Audit and check-in workers |
 | `notify` | Notification channels and local alerts |
 | `ui` | Screens: Posture, Apps, Server, Diagnostics |
-| `data` | Preferences and the last snapshot (DataStore, no database) |
+| `data` | Preferences, from M11. Until then the only stored state is the audit's list of package names |
 
-Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkManager, DataStore, OkHttp, kotlinx.serialization. No dependency-injection framework, no analytics, no crash reporter, no WebView, no Google Play services.
+Stored state is kept in Android's `SharedPreferences`, in the app's private storage, with no database. The plan named DataStore; the one thing stored so far is a set of package names that a background job writes and must have on disk before its process ends, which a synchronous `commit` does without another library.
+
+Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkManager, OkHttp (from M11), kotlinx.serialization. No dependency-injection framework, no analytics, no crash reporter, no WebView, no Google Play services.
 
 ### 8.2 Permissions
 
@@ -391,7 +403,7 @@ Every permission in the merged manifest must appear in this table. CI compares t
 | `QUERY_ALL_PACKAGES` | Normal | The app audit must see every installed app, not only those that interact with this one |
 | `REQUEST_PASSWORD_COMPLEXITY` | Normal | Read the lock screen strength bucket |
 | `QUERY_ADVANCED_PROTECTION_MODE` | Normal (to be confirmed in M3) | Read whether Advanced Protection is on |
-| `POST_NOTIFICATIONS` | Runtime | Local alerts |
+| `POST_NOTIFICATIONS` | Runtime | Local alerts, the first being "new app installed". Asked for only when the owner taps "Allow notifications" on the Apps screen; without it the app works and the Apps screen says notifications are off |
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` | Normal | Not requested by homeshield directly. Merged in by WorkManager so scheduled work survives a reboot |
 | `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Signature, defined by the app itself | Not requested by homeshield directly. Added by AndroidX core as `dev.homeshield.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` so the app's own runtime-registered receivers cannot be reached by other apps. It grants nothing outside the app |
 
@@ -437,7 +449,7 @@ Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items
 
 USB debugging and developer options are needed to update homeshield over ADB. Turning them on will lower the score and raise an alert. That is intended: it shows the alert path works, and it is a reminder to turn them off again.
 
-**The screen.** The checks run every time the app comes to the front, so a change made in Settings shows on return, and again on "Check again". Items are grouped: failing first, then "check manually", then passing. Nothing runs in the background yet; the audit worker of section 5.3 arrives with check-ins.
+**The screen.** The checks run every time the app comes to the front, so a change made in Settings shows on return, and again on "Check again". Items are grouped: failing first, then "check manually", then passing. The posture checks do not run in the background yet; that arrives with check-ins (section 5.3).
 
 **Deep links.** Tapping an item opens the most specific Settings page Android offers, then falls back to a broader one, then to the main Settings page. If nothing opens, the app shows the path in a message. Android has no public page for Private DNS or Advanced Protection, so those open the page that contains them.
 
@@ -455,16 +467,53 @@ USB debugging and developer options are needed to update homeshield over ADB. Tu
 
 ### 8.5 App audit
 
-| Access | Source |
-|---|---|
-| Accessibility service enabled | `AccessibilityManager` |
-| Device admin active | `DevicePolicyManager.getActiveAdmins()` |
-| Notification listener enabled | `NotificationManagerCompat` |
-| Overlay, usage access, all-files access, install other apps | App-ops state if readable on the device, otherwise the manifest request, labelled as such |
+**What is read.** Seven kinds of access, each from the call the M3 device probe tried on the owner's phone.
 
-Install source comes from `PackageManager.getInstallSourceInfo`: Play, another store, a local file, ADB, or preinstalled.
+| Access | Read from | Should match in Settings |
+|---|---|---|
+| `accessibility` | `AccessibilityManager.getEnabledAccessibilityServiceList` and the `enabled_accessibility_services` setting. Both are read and the results joined, so a service missing from one still shows | Accessibility: services that are switched on |
+| `device_admin` | `DevicePolicyManager.getActiveAdmins()` | Security & privacy > More security & privacy > Device admin apps: the ones switched on |
+| `notification_listener` | `NotificationManagerCompat.getEnabledListenerPackages` | Notifications > Notification read, reply and control: "Allowed" |
+| `overlay` | App-op `SYSTEM_ALERT_WINDOW` | Apps > Special app access > Display over other apps: "Allowed" |
+| `usage_access` | App-op `GET_USAGE_STATS` | Special app access > Usage access: "Allowed" |
+| `all_files` | App-op `MANAGE_EXTERNAL_STORAGE` | Special app access > All files access: "Allowed" |
+| `install_packages` | App-op `REQUEST_INSTALL_PACKAGES` | Special app access > Install unknown apps: "Allowed" |
 
-New apps are found by comparing the package list with the last snapshot, every 15 minutes in the background and immediately while the app is open.
+**The rule for the four app-op kinds.** For every app whose manifest asks for the permission, the app reads the app-op mode. The app holds the access when the mode is "allowed", or when the mode is "default" and the package manager reports the permission as granted. Most preinstalled apps are in the second group. This is the rule Android applies itself, so the count should equal the number of "Allowed" entries in Settings.
+
+**What cannot be read is never shown as "none".**
+
+- If Android refuses the mode of even one app, there is no telling who holds that kind. The card then lists every app that has asked for it, headed "N asked" and saying that Android would not say which are allowed (`access_basis` `requested`).
+- If a whole kind cannot be read, its card says "could not be read" and "Check this one in Settings".
+- If only one of the two accessibility readings works, the card says the list may be short.
+- The accessibility and device admin readings have not yet been seen to list another app on the owner's phone (docs/VERIFICATION.md, device probe item 4). Until they have, an empty list for either says "None found. This reading has not yet been confirmed on this phone, so compare it with Settings." Every card has a "Compare with Settings" button that opens the matching page.
+
+**Where an app came from.** From `PackageManager.getInstallSourceInfo`, in this order: the installer of record (Play, the shell, the system's file installer, any other app), then the declared package source, then whether it is part of the system image. An `adb install` on Android 17 leaves no installer of record and shows only as initiated by the shell. An app whose source Android refuses to give is treated as "no record", never as from Play.
+
+| Shown as | Source words | Meaning |
+|---|---|---|
+| From the Play Store | `play` | |
+| Preinstalled | `preinstalled` | Part of the system image |
+| Sideloaded | `local_file`, `adb`, `unknown` | Put on the phone by hand from a file or over a cable, or with no record of how |
+| Not from Play: installed by *name (package)* | `other_installer` | Another store, a browser (a web app, for one), a management tool |
+
+Every app that is not from Play and not preinstalled is listed under "Not from the Play Store" with its installer, sideloaded ones first and marked in words and colour.
+
+**New apps.** The app keeps the list of installed package names from its last look. A package in the current list and not in the stored one is new.
+
+- The first look stores the list and reports nothing.
+- An update keeps its package name, so it is not new. An app removed and installed again is.
+- If the current list is less than half as long as the stored one, the read is taken as broken: it is neither compared nor stored, so one bad read cannot make every app look new on the next good one.
+- The comparison runs in the background job every 15 minutes (Android may run it later on an idle phone) and at once when Android reports an app added or removed while homeshield is open. The second needs a receiver registered only while the app is on screen; it is not exported, and nothing is declared in the manifest for it.
+- Apps installed within the last 7 days are also listed at the top of the Apps screen, from the install time Android records, whether or not a notification was shown.
+
+**The notification.** One notification for each look that finds new apps, on its own channel ("New apps", high importance). It names each new app, up to five: its name, its package name, where it came from, and any high-risk access it already holds. Sideloaded apps come first. Tapping it opens the Apps screen. On a locked screen it shows the app names unless the phone is set to hide sensitive notification content, in which case it shows only "homeshield: a new app was installed". The notification is raised by the phone itself; no server is involved, so it works before enrollment and without the tunnel.
+
+**App names are not trusted.** An app chooses its own name, and that name appears next to homeshield's own words. Before it is shown anywhere it is cut to one line of at most 40 characters, with line breaks and invisible or direction-changing characters removed, so a name cannot pose as a second line of a notification. The package name is always shown with it.
+
+**What stays on the phone.** The full list of apps, the names of apps, install times and the stored package list never leave the phone. A check-in (from M11) carries only what section 5.1 allows. The line the app writes to the system log holds counts only.
+
+**What this does not do.** It shows what Android reports. It cannot find an app that hides from Android, and it does not judge whether an app misuses access it was given for a good reason. See "Out of scope, stated outright" and "The self-grading limit" in docs/THREAT-MODEL.md.
 
 ## 9. Remote commands: design on paper, not built in v1
 

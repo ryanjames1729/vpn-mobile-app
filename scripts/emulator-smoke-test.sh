@@ -9,7 +9,11 @@
 #      right, coming back shows the item as "Pass" without any tap. On an
 #      image with no Settings app, the tap must show the path to the setting,
 #      and the return is made through the home screen.
-#   4. On the Diagnostics tab, "Run checks" finishes all 14 probes.
+#   4. The Apps tab lists what is installed. Installing a second app with adb
+#      while homeshield is open adds it to the list as sideloaded and raises a
+#      notification; removing it takes it off the list again.
+#   5. On the Diagnostics tab, "Run checks" finishes all 14 probes.
+#   6. Opening the app the way the notification does shows the Apps tab.
 #
 # This catches what unit tests cannot: a crash on start, code removed by the
 # release build's minifier, and a screen that does not follow the phone's real
@@ -17,14 +21,18 @@
 # the owner's; acceptance check 7 is still run by hand on the Pixel.
 #
 # Needs ANDROID_HOME, hardware virtualization (KVM), and python3.
-# Usage: emulator-smoke-test.sh <signed.apk>
+# Usage: emulator-smoke-test.sh <signed.apk> <second.apk>
+#   <second.apk> is any other app, installed during the test to stand in for
+#   a sideloaded one. CI passes the debug build, which has its own package name.
 set -euo pipefail
 
-apk="${1:?usage: emulator-smoke-test.sh <signed.apk>}"
+apk="${1:?usage: emulator-smoke-test.sh <signed.apk> <second.apk>}"
+second_apk="${2:?usage: emulator-smoke-test.sh <signed.apk> <second.apk>}"
 sdk="${ANDROID_HOME:?ANDROID_HOME is not set}"
 image="system-images;android-37.2;aosp_atd;x86_64"
 avd="hs-smoke"
 package="dev.homeshield.app"
+second_package="dev.homeshield.app.debug"
 
 sdkmanager="$sdk/cmdline-tools/latest/bin/sdkmanager"
 avdmanager="$sdk/cmdline-tools/latest/bin/avdmanager"
@@ -218,15 +226,16 @@ tappable() {
 }
 
 # Brings the text on screen and prints what locate prints. Looks where the
-# list already is, then from the top down. Returns 1 if it is not found.
+# list already is, then from the top down, for up to $3 drags (20 if not
+# given). Returns 1 if it is not found.
 find_on_screen() {
-  local how="$1" text="$2" found
+  local how="$1" text="$2" drags="${3:-20}" found
   if found="$(locate "$how" "$text")" && tappable "$found"; then
     echo "$found"
     return 0
   fi
   scroll_to_top
-  for _ in $(seq 1 20); do
+  for _ in $(seq 1 "$drags"); do
     if found="$(locate "$how" "$text")" && tappable "$found"; then
       echo "$found"
       return 0
@@ -369,9 +378,141 @@ dns="$(item_state "Private DNS")"
 echo "posture: with the setting restored, the item shows Pass: $(last_posture_line)"
 check_no_crash
 
-# --- 4. The Diagnostics tab ------------------------------------------------
+# --- 4. The Apps tab and the new-app notification --------------------------
+
+app_log() {
+  "$adb" logcat -d -s homeshield:I | tr -d '\r'
+}
+
+audit_runs() {
+  app_log | grep -c 'audit finished' || true
+}
+
+last_audit_line() {
+  app_log | grep -o 'audit finished.*' | tail -n 1 || true
+}
+
+# Waits until the app list has been read more than $1 times.
+wait_for_audit_run() {
+  local before="$1"
+  for _ in $(seq 1 30); do
+    check_no_crash
+    if (( $(audit_runs) > before )); then
+      return 0
+    fi
+    sleep 2
+  done
+  fail "the app list was not read within 60 seconds"
+}
+
+audit_again() {
+  local before found
+  before="$(audit_runs)"
+  found="$(find_on_screen exact "Check again")" || fail "could not find the Check again button on the Apps tab"
+  tap "$found"
+  wait_for_audit_run "$before"
+}
+
+# Prints the text that follows the node with exactly this text in the last
+# screen dump. In an app's row, the line after its package name says where
+# the app came from.
+text_after() {
+  python3 - "$work/ui.xml" "$1" <<'PY'
+import sys
+import xml.etree.ElementTree as ET
+texts = [n.get("text") for n in ET.parse(sys.argv[1]).iter("node") if n.get("text")]
+for i, text in enumerate(texts[:-1]):
+    if text == sys.argv[2]:
+        print(texts[i + 1])
+        break
+PY
+}
+
+outside_play() { sed -n 's/.* outside_play=\([0-9]*\) .*/\1/p' <<<"$1"; }
 
 # The tabs sit in the top bar, so there is nothing to scroll to.
+found="$(locate exact "Apps")" || fail "could not find the Apps tab"
+tap "$found"
+wait_for_audit_run 0
+sleep 2
+locate contains "installed by you or a store" >/dev/null || fail "the Apps tab shows no summary"
+echo "--- the top of the Apps tab on this emulator ---"
+show_screen
+echo "---"
+
+# A fresh install has not been allowed to post notifications, and the screen
+# must say so. Allowing it (here with adb, on the phone with the button) must
+# take the card away.
+locate exact "Notifications are off" >/dev/null || fail "notifications are not allowed yet, but the Apps tab does not say so"
+"$adb" shell pm grant "$package" android.permission.POST_NOTIFICATIONS
+audit_again
+scroll_to_top
+if locate exact "Notifications are off" >/dev/null; then
+  fail "notifications were allowed, but the Apps tab still says they are off"
+fi
+echo "apps: the notifications card went away once notifications were allowed"
+
+# homeshield itself was installed with adb, so it must be on the list.
+find_on_screen exact "$package" >/dev/null || fail "homeshield itself is not listed as installed outside the Play Store"
+# A new app would be near the top, under "Installed in the last 7 days", so
+# a few drags are enough to say it is not there.
+if find_on_screen exact "$second_package" 4 >/dev/null; then
+  fail "$second_package is listed before it was installed"
+fi
+baseline="$(last_audit_line)"
+echo "apps: $baseline"
+
+# Install a second app while homeshield is open. Android tells homeshield,
+# which must list it and raise a notification without anything being tapped.
+before="$(audit_runs)"
+timeout 180 "$adb" install "$second_apk"
+noticed=""
+for _ in $(seq 1 30); do
+  check_no_crash
+  noticed="$(app_log | grep -o 'new-app check: apps=[0-9]* new=1 notified=[a-z]*' | tail -n 1 || true)"
+  [[ -n "$noticed" ]] && break
+  sleep 2
+done
+[[ -n "$noticed" ]] || fail "installing a second app was not noticed within 60 seconds"
+echo "apps: $noticed"
+[[ "$noticed" == *"notified=true" ]] || fail "the new app was noticed, but no notification was raised"
+wait_for_audit_run "$before"
+after="$(last_audit_line)"
+if (( $(outside_play "$after") != $(outside_play "$baseline") + 1 )); then
+  fail "expected one more app from outside the Play Store: \"$baseline\" then \"$after\""
+fi
+find_on_screen exact "$second_package" >/dev/null || fail "the new app is not on the Apps tab"
+source_shown="$(text_after "$second_package")"
+[[ "$source_shown" == "Sideloaded: installed from a computer over adb" ]] \
+  || fail "the new app is on the Apps tab, but described as \"$source_shown\""
+echo "apps: the new app is listed as sideloaded: $after"
+
+# The notification itself, as Android holds it.
+posted="$("$adb" shell dumpsys notification --noredact | tr -d '\r' | grep -c 'New app installed: ' || true)"
+(( posted > 0 )) || fail "Android holds no \"New app installed\" notification from homeshield"
+echo "apps: Android holds the notification: $("$adb" shell dumpsys notification --noredact | tr -d '\r' | grep -o 'New app installed: [^)]*' | head -n 1 || true)"
+
+# Reading the list again must not announce the same app twice.
+audit_again
+repeats="$(app_log | grep -c 'new-app check: apps=[0-9]* new=1 ' || true)"
+(( repeats == 1 )) || fail "the same new app was announced $repeats times"
+
+# Removing it takes it off the list.
+before="$(audit_runs)"
+timeout 60 "$adb" uninstall "$second_package" >/dev/null
+wait_for_audit_run "$before"
+after="$(last_audit_line)"
+if (( $(outside_play "$after") != $(outside_play "$baseline") )); then
+  fail "expected the count to return after the app was removed: \"$baseline\" then \"$after\""
+fi
+if find_on_screen exact "$second_package" 4 >/dev/null; then
+  fail "the removed app is still on the Apps tab"
+fi
+echo "apps: the removed app is off the list: $after"
+check_no_crash
+
+# --- 5. The Diagnostics tab ------------------------------------------------
+
 found="$(locate exact "Diagnostics")" || fail "could not find the Diagnostics tab"
 tap "$found"
 sleep 2
@@ -402,4 +543,24 @@ echo "$finished"
 if [[ "$finished" != *"results=14 "* ]]; then
   fail "expected 14 probe results"
 fi
-echo "smoke test passed: the release build starts, the Posture screen follows the phone's settings, and all probes complete without a crash"
+
+# --- 6. A tapped notification opens the Apps tab ---------------------------
+#
+# The notification starts the app with a note saying which tab to show. The
+# same start is made here, from the Diagnostics tab.
+
+timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" \
+  --activity-clear-top --activity-single-top --es dev.homeshield.app.tab apps >/dev/null
+shown=""
+for _ in 1 2 3 4 5; do
+  if locate contains "installed by you or a store" >/dev/null; then
+    shown=1
+    break
+  fi
+  sleep 1
+done
+[[ -n "$shown" ]] || fail "opening the app the way the notification does did not show the Apps tab"
+echo "apps: opening the app the way the notification does shows the Apps tab"
+check_no_crash
+
+echo "smoke test passed: the release build starts, the Posture screen follows the phone's settings, the Apps tab notices a newly installed app, and all probes complete without a crash"

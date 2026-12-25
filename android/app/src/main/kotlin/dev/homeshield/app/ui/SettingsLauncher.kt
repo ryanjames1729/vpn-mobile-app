@@ -3,6 +3,7 @@ package dev.homeshield.app.ui
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.core.net.toUri
 import dev.homeshield.app.posture.SettingsLink
 import dev.homeshield.app.posture.SettingsLinks
 import dev.homeshield.app.posture.SettingsTarget
@@ -17,6 +18,7 @@ fun openSettings(context: Context, link: SettingsLink): Boolean {
     for (target in link.targets + SettingsTarget(SettingsLinks.MAIN_SETTINGS)) {
         val intent = Intent(target.action)
         target.packageName?.let(intent::setPackage)
+        target.data?.let { intent.data = it.toUri() }
         try {
             context.startActivity(intent)
             return true

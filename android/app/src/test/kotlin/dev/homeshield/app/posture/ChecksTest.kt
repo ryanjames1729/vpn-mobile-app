@@ -1,5 +1,7 @@
 package dev.homeshield.app.posture
 
+import dev.homeshield.app.device.OpMode
+import dev.homeshield.app.device.Read
 import dev.homeshield.app.posture.checks.AdvancedProtectionCheck
 import dev.homeshield.app.posture.checks.DeveloperOptionsCheck
 import dev.homeshield.app.posture.checks.LockScreenSetCheck
@@ -13,10 +15,10 @@ import dev.homeshield.app.posture.checks.UsbDebuggingCheck
 import dev.homeshield.app.posture.checks.VpnActiveCheck
 import dev.homeshield.app.posture.checks.VpnLockdownCheck
 import dev.homeshield.app.posture.checks.WirelessDebuggingCheck
+import java.time.LocalDate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.LocalDate
 
 class ChecksTest {
     private val refused = FakePhoneState.refused

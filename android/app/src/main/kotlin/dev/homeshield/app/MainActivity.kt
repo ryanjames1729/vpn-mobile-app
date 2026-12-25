@@ -1,14 +1,27 @@
 package dev.homeshield.app
 
+import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import dev.homeshield.app.notify.Notifications
 import dev.homeshield.app.ui.AppScreen
+import dev.homeshield.app.ui.AppTab
+import dev.homeshield.app.ui.AuditViewModel
 import dev.homeshield.app.ui.DiagnosticsViewModel
 import dev.homeshield.app.ui.HomeshieldTheme
 import dev.homeshield.app.ui.PostureViewModel
@@ -16,17 +29,48 @@ import dev.homeshield.app.ui.openSettings
 
 class MainActivity : ComponentActivity() {
     private val posture: PostureViewModel by viewModels()
+    private val audit: AuditViewModel by viewModels()
     private val diagnostics: DiagnosticsViewModel by viewModels()
+
+    /** The tab a tapped notification asked for, until the screen has shown it. */
+    private var requestedTab by mutableStateOf<AppTab?>(null)
+
+    /**
+     * Android tells a running app when another app is added or removed. The
+     * list is read again at once, which also raises the new-app notification
+     * without waiting for the background job.
+     */
+    private val packageChanges = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            audit.refresh()
+        }
+    }
+
+    private val askForNotifications =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            // Android stops showing its prompt after it has been refused. The
+            // switch is then only in Settings, so take the owner there.
+            if (!granted && !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
+                openNotificationSettings()
+            }
+            audit.refresh()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) requestedTab = tabFrom(intent)
         setContent {
             HomeshieldTheme {
                 AppScreen(
                     posture = posture.state,
                     onRefreshPosture = posture::refresh,
                     onOpenSettings = { link -> openSettings(this, link) },
+                    audit = audit.state,
+                    onRefreshAudit = audit::refresh,
+                    onAllowNotifications = { askForNotifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                    requestedTab = requestedTab,
+                    onTabRequestHandled = { requestedTab = null },
                     diagnostics = diagnostics.state,
                     versionName = BuildConfig.VERSION_NAME,
                     onRunDiagnostics = diagnostics::run,
@@ -37,13 +81,48 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        tabFrom(intent)?.let { requestedTab = it }
+    }
+
+    private fun tabFrom(intent: Intent?): AppTab? =
+        if (intent?.getStringExtra(Notifications.EXTRA_TAB) == Notifications.TAB_APPS) AppTab.APPS else null
+
+    override fun onStart() {
+        super.onStart()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_PACKAGE_ADDED)
+            addAction(Intent.ACTION_PACKAGE_FULLY_REMOVED)
+            addDataScheme("package")
+        }
+        // Not exported: only Android itself can deliver these to the app.
+        ContextCompat.registerReceiver(this, packageChanges, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    override fun onStop() {
+        unregisterReceiver(packageChanges)
+        super.onStop()
+    }
+
     /**
-     * Runs on every return to the app, so a setting changed in Settings shows
-     * up as soon as the owner comes back.
+     * Runs on every return to the app, so a setting changed in Settings, or
+     * an app installed meanwhile, shows up as soon as the owner comes back.
      */
     override fun onResume() {
         super.onResume()
         posture.refresh()
+        audit.refresh()
+    }
+
+    private fun openNotificationSettings() {
+        val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+            .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        try {
+            startActivity(intent)
+        } catch (e: Exception) {
+            // No such page on this phone. The card on the Apps screen stays, with the same button.
+        }
     }
 
     private fun shareReport() {

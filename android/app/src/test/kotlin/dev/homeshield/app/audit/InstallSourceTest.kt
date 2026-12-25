@@ -1,4 +1,4 @@
-package dev.homeshield.app.diagnostics
+package dev.homeshield.app.audit
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

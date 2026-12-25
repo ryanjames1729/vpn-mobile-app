@@ -1,13 +1,18 @@
-package dev.homeshield.app.diagnostics
+package dev.homeshield.app.audit
 
-/** Where an installed app came from, as far as Android will say. */
-enum class InstallSource {
-    PLAY,
-    OTHER_STORE,
-    LOCAL_FILE,
-    ADB,
-    PREINSTALLED,
-    UNKNOWN,
+/**
+ * Where an installed app came from, as far as Android will say. [wire] is the
+ * word sent to the server in a check-in (docs/ARCHITECTURE.md section 5.1).
+ */
+enum class InstallSource(val wire: String) {
+    PLAY("play"),
+
+    /** Installed by some other app: another store, a browser, a device-management tool. */
+    OTHER_STORE("other_installer"),
+    LOCAL_FILE("local_file"),
+    ADB("adb"),
+    PREINSTALLED("preinstalled"),
+    UNKNOWN("unknown"),
 }
 
 /**
@@ -40,9 +45,13 @@ fun classifyInstallSource(
         else -> InstallSource.UNKNOWN
     }
 
-/** Sideloaded in the sense the app audit cares about: not from Play and not part of the system image. */
+/** Sideloaded: put on the phone by hand, from a file or over a cable, or with no record of how. */
 fun InstallSource.isSideloaded(): Boolean =
     this == InstallSource.LOCAL_FILE || this == InstallSource.ADB || this == InstallSource.UNKNOWN
+
+/** Everything the audit must name: not from Play and not part of the system image. */
+fun InstallSource.isOutsidePlay(): Boolean =
+    this != InstallSource.PLAY && this != InstallSource.PREINSTALLED
 
 const val PLAY_STORE = "com.android.vending"
 const val ADB_SHELL = "com.android.shell"
