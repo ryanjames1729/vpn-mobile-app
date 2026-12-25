@@ -619,7 +619,7 @@ If the camera does not offer the link: `scripts/enroll.sh phone --link-only` pri
 | The app says | Likely cause |
 |---|---|
 | The link was ignored | Enroll was not tapped first, or more than 5 minutes passed. Tap Enroll, then scan again (the same QR code still works if it is under 15 minutes old and unused) |
-| The server did not answer | The tunnel is down, or the API is not running (`scripts/doctor.sh`) |
+| The server did not answer | The tunnel is down, or the API is not running (`scripts/doctor.sh`). If both are fine, see item 3 under "What to report back for M11" |
 | The server refused the link | The link is older than 15 minutes or was already used. Make a new one. **If you did not use it yourself, run `scripts/admin.sh devices` and revoke any device that is not yours** |
 | This phone's clock is about N minutes ahead of / behind the server's | Set the phone's date and time to automatic |
 | The server that answered does not have the certificate named in the link | Something other than your server answered at that address. Do not continue; tell me |
@@ -656,7 +656,7 @@ It prints how many check-ins and other records it deleted; with a day of reports
 
 1. Enrollment: did the fingerprint on the phone match the terminal, and did the tab change to "Enrolled as phone"? If the camera did not offer the link, say so.
 2. Did `scripts/admin.sh devices` show the phone with the same score as the Posture tab?
-3. Did the app reach the server with no extra permission asked for? (Android 17 restricts apps on the local network; the tunnel should be exempt, and this is the first time that is tried on a real phone. If the app says "The server did not answer" while the tunnel is up and `https://10.8.0.1:8443/healthz` does not need to be tried, tell me the exact sentence it shows.)
+3. Did the app reach the server? This is the first time it is tried through a real tunnel. Android 17 keeps apps off the local network unless they hold a permission homeshield does not ask for; a VPN tunnel should be exempt, but that is documented, not yet seen. If the app says "The server did not answer (SocketTimeoutException)" while the tunnel is up and `scripts/doctor.sh` is happy, that rule is the likely cause: tell me the exact sentence and I will add the permission.
 4. Check 10: did the alert arrive with the app open, and how long did it take with the app closed?
 5. Check 9: did `an app to review` arrive and name the package?
 6. Check 11: did the missed-check-in alert show on the second receiver, and "back online" afterwards?

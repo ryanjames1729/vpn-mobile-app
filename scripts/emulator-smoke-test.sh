@@ -253,7 +253,8 @@ scroll_to_top() {
 tappable() {
   local y
   y="$(cut -d' ' -f2 <<<"$1")"
-  (( y > 500 && y < 2100 ))
+  # The screen is 2400 high; the strip below 2250 is left to the system's gesture bar.
+  (( y > 500 && y < 2250 ))
 }
 
 # Brings the text on screen and prints what locate prints. Looks where the

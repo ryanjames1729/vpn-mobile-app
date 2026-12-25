@@ -72,6 +72,15 @@ Sources: [Developer verification](https://developer.android.com/developer-verifi
 
 Sources: [Local network permission](https://developer.android.com/privacy-and-security/local-network-permission), [local network definition](https://developer.android.com/privacy-and-security/local-network-definition).
 
+**Seen in M11, on the CI emulator (Android 17, SDK 37, userdebug image), 2026-12-25.** The restriction is real and it is silent:
+
+- The release build, which does not hold the permission, could not open a TCP connection to a server at `10.0.2.2` (the emulator's name for the machine it runs on, a private address on its ordinary network). The attempt did not fail at once; it timed out (`SocketTimeoutException` after the app's 10-second limit). Nothing on the phone said why.
+- A second app without the permission, running only `nc`, could not open the connection either. The emulator's shell user, which the rule does not apply to, could. So the cause is Android's rule, not homeshield's networking code.
+- With the same build plus `ACCESS_LOCAL_NETWORK` in its manifest, and the permission granted with `adb shell pm grant`, the connection worked at once and the whole enrollment and check-in test passed.
+- `adb shell am compat disable RESTRICT_LOCAL_NETWORK <package>`, the switch documented for Android 16, did not lift the restriction on this image, with or without a restart of the emulator.
+
+**Still not known:** whether a connection to `10.8.0.1` through the WireGuard tunnel is left alone, as the documentation says. An emulator with no VPN cannot show that. It is the first thing the enrollment on the phone answers (SETUP.md section 16). If the app there reports "The server did not answer (SocketTimeoutException)" with the tunnel up, this is the likely cause, and the fix is to add the permission to the app with its reason in ARCHITECTURE.md section 8.2.
+
 ## 5. WireGuard on Android
 
 - Official app `com.wireguard.android` is the v1 tunnel.
@@ -121,6 +130,8 @@ One consequence for the Private DNS item: with the tunnel pushing AdGuard as DNS
 EC P-256 keys with `setIsStrongBoxBacked(true)` and `setAttestationChallenge` are available to a normal app. Android 17 adds a per-app key count limit (50,000), irrelevant here. Confirmed. This supports per-device request signing in v1 and server-side attestation later.
 
 Source: [KeyGenParameterSpec.Builder](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder).
+
+**Seen in M11 on the CI emulator:** the app's device key (P-256, signing only, attestation challenge set) was created in the emulator's keystore, the server accepted the enrollment signed with it, and every later check-in signed with it verified on the server. The emulator has no StrongBox, so this exercised the fallback to the main keystore. StrongBox itself was shown to work on the Pixel in the M3 probe (row 9 below).
 
 ## 9. Play Integrity for an app that is not on Play
 
@@ -198,7 +209,7 @@ From the Diagnostics screen of release `v0.0.1` on the owner's Pixel 8 Pro: Andr
 | 5 | Can AppOps modes of other apps be read | Yes: no call was refused across 111 app and access pairs. Modes came back as a mix of allowed, errored (switched off) and default. "Default" means "decided by the permission grant", so access = allowed, or default with the granted flag. Accuracy against Settings not yet compared | Answered; accuracy open |
 | 6 | Which settings keys are readable | Readable: `development_settings_enabled`, `adb_enabled`, `adb_wifi_enabled`, `private_dns_mode`, `private_dns_specifier`, `package_verifier_user_consent`, `enabled_accessibility_services`, `enabled_notification_listeners`. `always_on_vpn_lockdown` was not refused but was empty with no VPN configured. `always_on_vpn_app` is refused, as predicted | Answered, except the lockdown key (M6) |
 | 7 | `LinkProperties` Private DNS with the tunnel up | Needs the tunnel | M6 |
-| 8 | Reach `10.8.0.1` without the Local Network permission | Needs the tunnel. The permission is not granted, which is the condition the test needs | M6 |
+| 8 | Reach `10.8.0.1` without the Local Network permission | Needs the tunnel. The permission is not granted, which is the condition the test needs. On an emulator with no VPN a private address is not reachable without it (section 4), so this question matters | M6, then enrollment (SETUP.md section 16) |
 | 9 | StrongBox key with attestation challenge | Works: StrongBox-backed, 282 ms to generate, attestation chain of 5 certificates, sign and verify succeed | Answered |
 | 10 | `getInstallSourceInfo` for each kind of install | Play: installer `com.android.vending` (136 apps). Preinstalled: no installer (282). `adb`: installer empty, initiating package `com.android.shell`, package source "other". One app has installer `com.android.chrome`. A file-manager install has not been seen | Answered, except file installs |
 | 11 | How often an hourly background job runs | Over the first 2.3 hours: 3 runs, 63 and 75 minutes apart, against a target of 60. A full day, including overnight, is still to come | Early answer; a day's run open |
