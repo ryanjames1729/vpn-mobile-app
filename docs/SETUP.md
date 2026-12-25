@@ -107,7 +107,7 @@ To update later, repeat steps 2 to 5 with the new APK and `adb install -r`.
 
 ## 7. Run Diagnostics (milestone M3)
 
-The first build has one screen. It checks what Android lets a normal app see on your phone, which decides how the posture and app audit screens get built.
+The Diagnostics screen checks what Android lets a normal app see on your phone, which decides how the posture and app audit screens get built. In the first builds it is the only screen; from `0.1.0` it is the second tab.
 
 1. Open **homeshield** and tap **Run checks**.
 2. Tap **Share** and send the result to Claude. It contains setting states and counts only. App names appear on screen under "On this phone only" and are never included in what is shared. (Release `v0.0.1` also put the phone's own Wi-Fi address in one error line; later releases do not.)
@@ -129,6 +129,33 @@ The first build has one screen. It checks what Android lets a normal app see on 
 2. The shared Diagnostics result.
 3. "Matches" or the differences for the four cards in the table above.
 4. A day later, the second Diagnostics result.
+
+## The Posture screen (milestone M9)
+
+From release `0.1.0` the app opens on **Posture**: a score out of 100 and 13 items, each marked **Pass**, **Fail** or **Check manually**. Diagnostics moved to the second tab. The checks run again every time you return to the app.
+
+**Install it.** Make release `0.1.0` (section 4). In the **Run workflow** box, set "Use workflow from" to the branch that holds this milestone; until `main` is updated that is `claude/pensive-mccarthy-q5sla5`. Check the download (section 5) and install with `adb install -r` (section 6), but leave USB debugging **on** for step 1 below.
+
+**What to expect before the server exists.** "VPN connected" is a critical item and fails until the WireGuard tunnel is up, so the score is held at 49. The card says so, and says what the score would be without that limit. "Block connections without VPN" shows **Check manually** until always-on VPN has been set up once. Both are correct for a phone with no VPN yet.
+
+**Acceptance check 7.** For each step, say whether the screen did what is described.
+
+1. **USB debugging.** Open homeshield with USB debugging still on. "USB debugging" and "Developer options" should be under "Needs attention", each with a red **Fail**. Note the "would be" figure on the score card. Tap the "USB debugging" item: Developer options should open. Turn USB debugging off there and press Back. The item should now be under "Passing" and the "would be" figure higher.
+2. **Private DNS.** Tap the "Private DNS" item. Network & internet should open; choose Private DNS there, pick "Private DNS provider hostname", enter `dns.google` and save. Press Back until you are in homeshield. The item should show **Fail** and the "would be" figure should be lower. Then set Private DNS back to **Automatic** and check that the item passes again.
+3. **VPN.** This one needs the server (milestone M6). With the tunnel up, always-on VPN on and "Block connections without VPN" on, both VPN items should pass and the score should no longer be held at 49. Switch the tunnel off in the WireGuard app: "VPN connected" should turn to **Fail** and the score should drop to 49.
+4. **Where each item takes you.** Tap each of the other items once and note any that opens the wrong page or only the main Settings page. Three were built from documentation and have not been tried on a Pixel: "Screen lock" (should open the screen lock chooser), "Play Protect scanning" (should open Play Protect) and "Security update" (should open System update).
+5. **Check manually.** For each item shown as **Check manually**, say what it is. With Advanced Protection on, "Play Protect scanning" should pass; "Block connections without VPN" is the one expected before M6.
+
+When you are done, turn off **Developer options** as well as USB debugging; both count against the score.
+
+## What to report back for M9
+
+1. The score, and the "would be" figure if the card shows one.
+2. Steps 1 and 2 above: did each item turn to Fail and back, did the figure move, and did the right Settings page open?
+3. Any item whose tap opened the wrong page (step 4).
+4. The items shown as Check manually (step 5).
+5. Anything on the screen that disagrees with what Settings shows.
+6. Step 3, once the server from Part B is running.
 
 # Part B: the server on Oracle Cloud (interim)
 

@@ -433,7 +433,7 @@ Notes on single items:
 - `play_protect` shows a hint when it is unknown: `package_verifier_user_consent` read `1` on the owner's phone with scanning on. The hint never changes the state.
 - `root_indicators` is weak evidence, and the screen says so when it passes. The screen also carries a standing note that this list cannot detect spyware or a system that has been taken over (THREAT-MODEL.md).
 
-Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items) ÷ (weight of items that are pass or fail), rounded down. Unknown items are left out of both. If any critical item fails, the score is capped at 49. If no item could be read there is no score at all, and the screen says so.
+Weights: critical 25, high 15, medium 8. Score = 100 × (weight of passing items) ÷ (weight of items that are pass or fail), rounded down. Unknown items are left out of both. If any critical item fails, the score is capped at 49, and the screen also shows what it would be without the cap, so the effect of each other item stays visible. If no item could be read there is no score at all, and the screen says so.
 
 USB debugging and developer options are needed to update homeshield over ADB. Turning them on will lower the score and raise an alert. That is intended: it shows the alert path works, and it is a reminder to turn them off again.
 

@@ -61,12 +61,15 @@ class ScoringTest {
         )
         assertEquals(49, result.value)
         assertTrue(result.capped)
+        // What the screen shows next to the cap: 150 of 175.
+        assertEquals(85, result.uncapped)
     }
 
     @Test
     fun `the cap does not raise a score that is already lower`() {
         val result = score(items(Severity.CRITICAL to PostureState.FAIL, Severity.MEDIUM to PostureState.PASS))
         assertEquals(100 * 8 / 33, result.value)
+        assertEquals(result.value, result.uncapped)
         assertFalse(result.capped)
     }
 
@@ -88,6 +91,7 @@ class ScoringTest {
     fun `there is no score when nothing could be read`() {
         assertNull(score(items(Severity.CRITICAL to PostureState.UNKNOWN)).value)
         assertNull(score(emptyList()).value)
+        assertNull(score(emptyList()).uncapped)
         assertEquals(1, score(items(Severity.CRITICAL to PostureState.UNKNOWN)).unknown)
     }
 }

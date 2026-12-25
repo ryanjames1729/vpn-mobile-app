@@ -126,7 +126,7 @@ private fun ScoreCard(score: Score, checkedAtMillis: Long?, running: Boolean, on
                 )
                 if (score.capped) {
                     Text(
-                        "Held at $CRITICAL_CAP while a critical item needs attention.",
+                        "Held at $CRITICAL_CAP while a critical item needs attention. Without that limit it would be ${score.uncapped}.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )

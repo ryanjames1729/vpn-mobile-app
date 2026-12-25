@@ -85,6 +85,21 @@ class PostureRunnerTest {
     }
 
     @Test
+    fun `under the cap the uncapped figure still follows each change`() {
+        // The owner's phone before the server exists: no VPN, kill switch never set.
+        val phone = FakePhoneState(vpn = Read.Ok(VpnState.NOT_VPN)).apply { secure["always_on_vpn_lockdown"] = Read.Ok(null) }
+        val before = PostureRunner.run(phone).score
+        phone.global["development_settings_enabled"] = Read.Ok("1")
+        phone.global["adb_enabled"] = Read.Ok("1")
+        val after = PostureRunner.run(phone).score
+
+        assertEquals(CRITICAL_CAP, before.value)
+        assertEquals(CRITICAL_CAP, after.value)
+        assertEquals(100 * (204 - 25 - 15) / (204 - 15), before.uncapped)
+        assertEquals(100 * (204 - 25 - 15 - 15 - 8) / (204 - 15), after.uncapped)
+    }
+
+    @Test
     fun `a check that throws is reported as unknown and the rest still run`() {
         val broken = object : PostureCheck {
             override val id = "broken"
@@ -146,7 +161,7 @@ class PostureRunnerTest {
     fun `the log line carries counts and no item names`() {
         val phone = FakePhoneState(vpn = Read.Ok(VpnState.NOT_VPN), advancedProtection = FakePhoneState.refused)
         val line = finishedLogLine(PostureRunner.run(phone))
-        assertEquals("posture finished items=13 pass=10 fail=1 unknown=2 score=49", line)
-        assertEquals("posture finished items=13 pass=0 fail=0 unknown=13 score=none", finishedLogLine(PostureRunner.run(FakePhoneState.refusingEverything())))
+        assertEquals("posture finished items=13 pass=10 fail=1 unknown=2 score=49 uncapped=86", line)
+        assertEquals("posture finished items=13 pass=0 fail=0 unknown=13 score=none uncapped=none", finishedLogLine(PostureRunner.run(FakePhoneState.refusingEverything())))
     }
 }

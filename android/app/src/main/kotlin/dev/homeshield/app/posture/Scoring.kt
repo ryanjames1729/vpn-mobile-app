@@ -2,10 +2,12 @@ package dev.homeshield.app.posture
 
 /**
  * [value] is null when no item could be read, so there is nothing to score.
- * [capped] is true when a failing critical item held the score down.
+ * [capped] is true when a failing critical item held the score down, and
+ * [uncapped] is what the score would be without that limit.
  */
 data class Score(
     val value: Int?,
+    val uncapped: Int?,
     val capped: Boolean,
     val passed: Int,
     val failed: Int,
@@ -28,7 +30,7 @@ fun score(results: List<CheckResult>): Score {
     val passWeight = passed.sumOf { it.severity.weight }
     val judgedWeight = passWeight + failed.sumOf { it.severity.weight }
     if (judgedWeight == 0) {
-        return Score(null, capped = false, passed = 0, failed = 0, unknown = unknown)
+        return Score(null, uncapped = null, capped = false, passed = 0, failed = 0, unknown = unknown)
     }
 
     val raw = 100 * passWeight / judgedWeight
@@ -36,6 +38,7 @@ fun score(results: List<CheckResult>): Score {
     val capped = criticalFails && raw > CRITICAL_CAP
     return Score(
         value = if (capped) CRITICAL_CAP else raw,
+        uncapped = raw,
         capped = capped,
         passed = passed.size,
         failed = failed.size,

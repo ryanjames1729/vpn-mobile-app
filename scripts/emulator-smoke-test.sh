@@ -100,10 +100,26 @@ timeout 180 "$adb" install "$apk"
 timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
 sleep 5
 
+# Prints the text in the last screen dump: centre x and y, then the text.
+show_screen() {
+  [[ -s "$work/ui.xml" ]] || return 0
+  python3 - "$work/ui.xml" <<'PY' || true
+import re, sys
+import xml.etree.ElementTree as ET
+for node in ET.parse(sys.argv[1]).iter("node"):
+    text = node.get("text") or node.get("content-desc")
+    if text:
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((x1 + x2) // 2, (y1 + y2) // 2, text[:100])
+PY
+}
+
 fail() {
   echo "SMOKE TEST FAILED: $1" >&2
   echo "--- crash and app log ---" >&2
   "$adb" logcat -d -s AndroidRuntime:E homeshield:I | tail -n 60 >&2 || true
+  echo "--- text on screen at the last look ---" >&2
+  show_screen >&2
   exit 1
 }
 
@@ -144,6 +160,8 @@ wait_for_posture_run() {
 #   locate contains <text>   the node's text contains <text>
 #   locate item <title>      the posture item with this title
 locate() {
+  # Remove the last dump first, so a failed dump cannot be mistaken for a new one.
+  "$adb" shell rm -f /sdcard/ui.xml
   "$adb" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 || return 1
   "$adb" pull /sdcard/ui.xml "$work/ui.xml" >/dev/null 2>&1 || return 1
   python3 - "$work/ui.xml" "$1" "$2" <<'PY'
@@ -187,21 +205,30 @@ scroll_to_top() {
   sleep 1
 }
 
-# Scrolls down from the top until the text is on screen, then prints what
-# locate prints. Returns 1 if it is not found.
+# True when what locate printed is clear of the top bar and the bottom edge,
+# so that a tap on it lands on it.
+tappable() {
+  local y
+  y="$(cut -d' ' -f2 <<<"$1")"
+  (( y > 500 && y < 2100 ))
+}
+
+# Brings the text on screen and prints what locate prints. Looks where the
+# list already is, then from the top down. Returns 1 if it is not found.
 find_on_screen() {
-  local how="$1" text="$2" found y
+  local how="$1" text="$2" found
+  if found="$(locate "$how" "$text")" && tappable "$found"; then
+    echo "$found"
+    return 0
+  fi
   scroll_to_top
   for _ in $(seq 1 20); do
-    if found="$(locate "$how" "$text")"; then
-      y="$(cut -d' ' -f2 <<<"$found")"
-      # Away from the title bar and the bottom edge, so a tap lands on it.
-      if (( y > 500 && y < 2100 )); then
-        echo "$found"
-        return 0
-      fi
+    if found="$(locate "$how" "$text")" && tappable "$found"; then
+      echo "$found"
+      return 0
     fi
-    "$adb" shell input swipe 540 1500 540 1000 300
+    # Slow, so the list moves by the distance dragged and does not coast on.
+    "$adb" shell input swipe 540 1600 540 900 1500
     sleep 1
   done
   return 1
@@ -235,7 +262,12 @@ wait_for_posture_run 0
 first="$(last_posture_line)"
 echo "$first"
 [[ "$first" == *"items=13 "* ]] || fail "expected 13 posture items"
-find_on_screen contains "out of 100" >/dev/null || fail "the Posture screen shows no score"
+# The score sits just under the top bar, so it is looked for where it is.
+scroll_to_top
+locate contains "out of 100" >/dev/null || fail "the Posture screen shows no score"
+echo "--- the top of the Posture screen on this emulator ---"
+show_screen
+echo "---"
 
 # adb is how this test talks to the emulator, so USB debugging is on here.
 usb="$(item_state "USB debugging")"
@@ -263,14 +295,20 @@ restore_dns
 [[ "$dns" == "Fail" ]] || fail "a Private DNS provider was set, but the item shows \"$dns\""
 
 fails() { sed -n 's/.* fail=\([0-9]*\) .*/\1/p' <<<"$1"; }
+# The score before any cap. An emulator has no VPN, so its score is held at
+# the cap, and only this figure shows the effect of one more failing item.
+uncapped() { sed -n 's/.* uncapped=\([0-9]*\)$/\1/p' <<<"$1"; }
 if (( $(fails "$after") != $(fails "$first") + 1 )); then
   fail "expected one more failing item after setting a Private DNS provider: \"$first\" then \"$after\""
+fi
+if (( $(uncapped "$after") >= $(uncapped "$first") )); then
+  fail "expected a lower score after setting a Private DNS provider: \"$first\" then \"$after\""
 fi
 
 check_again
 dns="$(item_state "Private DNS")"
 [[ "$dns" == "Pass" ]] || fail "Private DNS was restored, but the item shows \"$dns\""
-echo "posture: Private DNS item went Pass, Fail, Pass as the setting changed"
+echo "posture: Private DNS item went Pass, Fail, Pass as the setting changed; with it failing: $after"
 
 # --- 3. Tapping a failing item opens Settings ------------------------------
 

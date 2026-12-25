@@ -86,4 +86,4 @@ object PostureRunner {
 fun finishedLogLine(report: PostureReport): String =
     "posture finished items=${report.results.size}" +
         " pass=${report.score.passed} fail=${report.score.failed} unknown=${report.score.unknown}" +
-        " score=${report.score.value ?: "none"}"
+        " score=${report.score.value ?: "none"} uncapped=${report.score.uncapped ?: "none"}"
