@@ -263,7 +263,37 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 **Routing:** sonnet, medium effort, main thread.
 
 ### M9. Posture screen
-- [ ] Done
+- [x] Built and checked in CI (2026-12-25)
+- [ ] Acceptance check 7 on the Pixel ("Needs you" below). The VPN part of it waits on M6's deployment
+
+**Checked:**
+- Unit tests: 40 new ones (71 in the app now). Every check is run against a made-up phone for each value it can meet: the passing value, the failing value, no value, an unrecognised value and a refused read. Scoring: the weights, rounding down, unknown items left out, the cap at 49, and no score when nothing is readable.
+- **An item the app cannot read is never a pass.** A phone that refuses every read gives 13 items of "check manually", no score, and no pass. Refusing one read at a time leaves exactly the items that depend on it as "check manually". A check that crashes is reported as "check manually" and the rest still run.
+- Acceptance check 7 in miniature, against the made-up phone: turning USB debugging on fails that item and lowers the score; a Private DNS provider does the same; a dropped VPN fails its item and holds the score at 49.
+- **Do the tests really test it?** 64 rules were broken one at a time in a scratch copy (a refused read counted as a pass, a weak lock passing, the 60-day limit off by one, the cap applied to the wrong severity, app names leaking into the sentence that may later be sent, and so on). The tests failed for all 64.
+- A test reads the table in ARCHITECTURE.md section 8.4 and fails if the checks, their order, their severities or the weights in the code differ from it. Another holds the names and words sent to the server to what the server accepts.
+- On an Android 17 emulator in CI, with the minified release build: the Posture screen appears with 13 items and a score. The test then sets a Private DNS provider behind the app's back; after "Check again" the item shows Fail, one more item is failing and the score is lower. It taps the item; the test image has no Settings app, so the app shows the path to the setting in a message. The test leaves through the home screen, restores the setting and comes back; the item shows Pass without any tap. Then the Diagnostics tab runs all 14 probes as before.
+- Lint: no findings. The APK's permissions are unchanged; the screen needed no new one.
+
+**Found while checking, and fixed:**
+- With no VPN the score is held at 49, so on a phone without the tunnel (yours, today) switching another item on or off did not move the number at all. The card now also says what the score would be without that limit.
+- The emulator image reports USB debugging as off while `adb` is connected, and has no value at all for developer options. Neither is how your phone behaves (both read `0` there), but it showed the test could not lean on USB debugging, and it is why a missing value is "check manually" and not a pass.
+
+**Different from the plan:**
+- `unknown_sources` counts every app that Settings would show as "Allowed", system apps included. The plan said "no non-system app". On your phone both rules give the same answer (none allowed); matching Settings is the easier rule to check by eye.
+- The kill-switch item shows "check manually", not Fail, while Android has no value for it. That is what your phone reported before any VPN was set up; M6 will show whether it becomes `1` once always-on VPN is configured.
+- The app has two tabs now, Posture and Diagnostics. Each card shows the name the server's alerts use for it (carried over from M8).
+- Size: 19 files added and 7 changed. The plan named a folder and one screen without a count: 11 of the new files are the `posture` package, 4 are its tests, 4 are screen code.
+
+**Not tested:**
+- Anything on the Pixel. In particular, **the three debugging settings have only ever been seen reading `0` on your phone**; step 1 of the check below is the first time they are read while on.
+- Opening Settings from an item. The emulator image has no Settings app, so CI covers only the message shown when nothing opens. The page each item opens is listed in ARCHITECTURE.md section 8.4; the ones for Screen lock, Play Protect and Security update come from documentation.
+- TalkBack and large font sizes were considered in the layout (states are words, not only colours; each card is one item) but not tried.
+
+**Carried forward:**
+- M10: the accessibility question from M3 is still open and belongs to the app audit.
+- M11: a report needs a score from 0 to 100, and the app has none when nothing is readable. Decide what to send then. The checks run only while the app is open; the 15-minute audit worker arrives with check-ins.
+- M6: once always-on VPN is set up, note what the kill-switch item shows.
 
 **Goal:** must-have 2, built only on APIs that M3's probe proved work on your phone.
 

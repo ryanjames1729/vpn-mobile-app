@@ -213,3 +213,4 @@ Also seen:
 - Lock screen: secure, strength bucket "medium".
 - Root indicators: none, as expected on a stock phone.
 - `private_dns_mode` reads as empty when the setting has never been changed.
+- `adb_enabled`, `adb_wifi_enabled` and `development_settings_enabled` all read `0` in every run so far. They have not yet been read on this phone while switched on; acceptance check 7 does that (SETUP.md, "The Posture screen"). On the CI emulator `adb_enabled` reads `0` even with `adb` connected and `development_settings_enabled` has no value, so an emulator says nothing about how a retail phone stores them.
