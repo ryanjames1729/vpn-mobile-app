@@ -406,7 +406,8 @@ All from `homeshield/server` on the VM.
 | List devices | `scripts/list-peers.sh` |
 | Add a device | `scripts/add-peer.sh NAME --qr-only` |
 | **Phone lost or stolen** | Section 15 |
-| Enrolled phones and their last report | `scripts/admin.sh devices` (empty until the app can enroll, in a later release) |
+| Enrolled phones and their last report | `scripts/admin.sh devices` |
+| Enroll a phone | `scripts/enroll.sh NAME` (section 16) |
 | Alerts raised, and whether each was pushed | `scripts/admin.sh alerts` |
 | Send a test alert | `scripts/admin.sh test-alert` |
 | Requests the API refused | `scripts/admin.sh failures` |
@@ -451,7 +452,7 @@ sudo iptables -t nat -S | grep -n 51820
 
 ## 14. Alerts (milestone M8)
 
-The server now raises alerts and pushes them through its own ntfy service. Until the homeshield app can enroll (milestone M11) the only alerts are the ones you send by hand, which is enough to set up and test both receivers.
+The server now raises alerts and pushes them through its own ntfy service. Until the phone is enrolled (section 16) the only alerts are the ones you send by hand, which is enough to set up and test both receivers.
 
 If the server was set up before this milestone, update it first (the last row of the table in section 13). `scripts/init.sh` adds the two new ntfy values to your `.env` and leaves the rest alone.
 
@@ -569,7 +570,7 @@ scripts/admin.sh revoke DEVICE_ID
 
 4. **Look at what it last said.** `scripts/admin.sh devices` shows when it last reported and its score. `scripts/admin.sh alerts` shows anything that changed before it went quiet.
 5. **Change what the phone knew.** Your Google account password and its sign-in sessions first. Then, before you set up a replacement: the ntfy password (section 14.4). The AdGuard Home password can wait: its page is reachable only through the tunnel, which the lost phone no longer has, and AdGuard Home has no page for changing it.
-6. **Replacement phone.** Section 11 for a new tunnel (`scripts/add-peer.sh phone --qr-only` works again once the old peer is removed), then section 14.1.
+6. **Replacement phone.** Section 11 for a new tunnel (`scripts/add-peer.sh phone --qr-only` works again once the old peer is removed), then section 14.1, then section 16 to enroll it.
 
 What homeshield will not do, and stock Android cannot be made to do by an app: lock the phone at a wrong PIN pattern, wipe it on a duress code, or cut power to its USB port. Those need a different operating system (GrapheneOS).
 
@@ -581,3 +582,83 @@ What homeshield will not do, and stock Android cannot be made to do by an app: l
 4. The second receiver: which way did you use (browser or `curl`), and did the alert show?
 5. Anything in the ntfy app's steps that did not match what you saw. They come from ntfy's documentation, not from a phone.
 
+## 16. Enroll the phone (milestone M11)
+
+Enrolling ties the homeshield app to this server. From then on the phone sends its posture report every hour, and at once when something changes, and the server raises the alerts in section 14.3 from those reports.
+
+**Before you start:** the tunnel is up on the phone (section 11), alerts arrive (section 14), and the phone's date and time are set automatically.
+
+**Install release `0.3.0`** the same way as the earlier ones (section 4, with "Use workflow from" set to the branch that holds this milestone; then sections 5 and 6 with `adb install -r`). The app now has a fourth tab, **Server**, which says "Not enrolled".
+
+### 16.1 Enroll
+
+1. On the phone, open homeshield, go to the **Server** tab and tap **Enroll**. The app now listens for an enrollment link for 5 minutes. A link that arrives at any other time is ignored.
+2. On the VM, within those 5 minutes:
+
+```bash
+scripts/enroll.sh phone
+```
+
+   It prints a QR code and a line `Server fingerprint: XXXX-XXXX-XXXX-XXXX`. The QR code works once and for 15 minutes. **Do not screenshot it or paste it anywhere**: until it is used, it would let someone else on your tunnel enroll in the phone's place.
+
+3. Point the phone's camera at the QR code and tap the link it offers. homeshield opens and asks **"Is this your server?"**, showing an address, a fingerprint and the name `phone`.
+4. **Compare the fingerprint on the phone with the one in the terminal**, all four groups. The address should be `https://10.8.0.1:8443`. If both match, tap **They match: enroll**. If either differs, tap Cancel and tell me; do not enroll.
+5. The tab should change to **Enrolled as phone**, and a moment later show a first check-in "Accepted by the server". A `Device enrolled: phone` alert arrives through ntfy.
+6. Clear the terminal (`clear`), then look at the server's side:
+
+```bash
+scripts/admin.sh devices
+```
+
+   One device named `phone`, state `active`, with a score equal to the one on the app's Posture tab.
+
+If the camera does not offer the link: `scripts/enroll.sh phone --link-only` prints it as text. Get it to the phone without it passing through anything that keeps a copy, and paste it into the field under "Waiting for the enrollment link". This is a fallback; the QR code is the better way.
+
+**If it does not work,** the Server tab says why in a sentence. The common ones:
+
+| The app says | Likely cause |
+|---|---|
+| The link was ignored | Enroll was not tapped first, or more than 5 minutes passed. Tap Enroll, then scan again (the same QR code still works if it is under 15 minutes old and unused) |
+| The server did not answer | The tunnel is down, or the API is not running (`scripts/doctor.sh`) |
+| The server refused the link | The link is older than 15 minutes or was already used. Make a new one. **If you did not use it yourself, run `scripts/admin.sh devices` and revoke any device that is not yours** |
+| This phone's clock is about N minutes ahead of / behind the server's | Set the phone's date and time to automatic |
+| The server that answered does not have the certificate named in the link | Something other than your server answered at that address. Do not continue; tell me |
+
+To start over: **Reset enrollment** on the Server tab removes the key and what the app knows about the server. Then revoke the old entry on the server (`scripts/admin.sh revoke DEVICE_ID`) and enroll again. The same two steps are needed if the server is ever rebuilt, and once more when it moves to the MacBook.
+
+### 16.2 What the phone now tells you by itself
+
+Three notifications come from the app, not from the server, because they are about the server being out of reach: **VPN is not connected**, **"Block connections without VPN" is off**, and **Check-ins are failing** (no report accepted for more than 3 hours). Each appears once and goes away when the cause does. They need notifications allowed for homeshield (the Apps tab says if they are off).
+
+### 16.3 Acceptance checks 9 (the server half), 10, 11 and 12
+
+**Check 10: a posture drop reaches you.** Turn **USB debugging** on (Developer options), then open homeshield. Within a minute or so an alert `phone: usb_debugging now fails` should arrive through ntfy on the phone and on the second receiver. Turn USB debugging off again and open homeshield: `phone: usb_debugging recovered` follows. Then try it without opening the app: turn USB debugging on and leave the phone alone. The alert should arrive within about 15 minutes, when the app's background check next runs; Android may take longer on an idle phone. Note how long it took.
+
+**Check 9, server half: a sideloaded app reaches you.** Repeat the new-app test from the M10 section (install a harmless APK with `adb install`). Besides the app's own notification, an alert `phone: an app to review` should arrive through ntfy, naming the package.
+
+**Check 11: silence is noticed.** At the default settings this takes 12 hours of the phone being off the network. To see it in under an hour instead, shorten the two timers for the test. On the VM, in `.env`, set `HS_CHECKIN_INTERVAL_SECONDS=900` and `HS_MISSED_CHECKIN_SECONDS=1800`, then:
+
+```bash
+docker compose up -d
+```
+
+On the phone tap **Check in now** once, so it learns the new interval. Wait 30 minutes (after a restart the server gives phones that long before it blames them), then put the phone in airplane mode and leave it for 40 minutes. The second receiver (the laptop on the tunnel) should show `phone: no check-in for ...`. Take the phone out of airplane mode and open homeshield: `phone is back online` follows. **Then put both values back** (`3600` and `43200`) and run `docker compose up -d` again; with the short values, an ordinary night with the phone idle will raise alerts.
+
+**Check 12: old records are deleted.** The server deletes reports and alerts older than `HS_RETENTION_DAYS` (90) once a day. To see it without waiting 90 days: at least a day after enrolling, set `HS_RETENTION_DAYS=1` in `.env`, run `docker compose up -d`, then:
+
+```bash
+scripts/admin.sh purge
+```
+
+It prints how many check-ins and other records it deleted; with a day of reports behind it, the number of check-ins should be above zero. `scripts/admin.sh alerts` should no longer list anything older than a day. Put the value back to `90` and run `docker compose up -d`.
+
+## What to report back for M11
+
+1. Enrollment: did the fingerprint on the phone match the terminal, and did the tab change to "Enrolled as phone"? If the camera did not offer the link, say so.
+2. Did `scripts/admin.sh devices` show the phone with the same score as the Posture tab?
+3. Did the app reach the server with no extra permission asked for? (Android 17 restricts apps on the local network; the tunnel should be exempt, and this is the first time that is tried on a real phone. If the app says "The server did not answer" while the tunnel is up and `https://10.8.0.1:8443/healthz` does not need to be tried, tell me the exact sentence it shows.)
+4. Check 10: did the alert arrive with the app open, and how long did it take with the app closed?
+5. Check 9: did `an app to review` arrive and name the package?
+6. Check 11: did the missed-check-in alert show on the second receiver, and "back online" afterwards?
+7. Check 12: the line `scripts/admin.sh purge` printed.
+8. Which of the three notifications in 16.2 you saw, if any, and whether each went away again.

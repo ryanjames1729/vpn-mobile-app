@@ -75,3 +75,10 @@ If any of these are asked for, the answer is that they need OS-level changes.
 - A command to change the AdGuard Home admin password. AdGuard Home has no page for it; today it means editing its configuration file by hand.
 - Alerts on repeated authentication failures (many bad signatures for a known device). They are counted and listed, but do not page in v1.
 
+2026-12-25, M11 (enrollment and check-in), from the review of the signer and the pinned connection:
+
+- A longer fingerprint for the enrollment comparison. Today it is the first 8 bytes of the pin (four groups). Twelve bytes (six groups) would put a made-to-match certificate out of reach of anyone; it changes what `admin.sh pin`, `enroll.sh` and the app show, so it is one change on both sides.
+- Verify the Keystore attestation chain on the server (already listed under the self-grading limit in the threat model). Until then the server cannot tell that the device key is in hardware, and the "StrongBox" the app shows is the phone's own statement.
+- If the server's answer to an enrollment is lost on the way back, the server has a device the phone does not know about. The app says so and tells the owner to revoke it; an enrollment that could be safely repeated would remove the step.
+- If a check-in is delivered but its answer is lost and Android resends the request by itself, the server counts the copy as a replay and the phone shows a refusal for a report that was stored. Harmless, and not seen in testing; a request ID the server remembers would let it answer the copy properly.
+

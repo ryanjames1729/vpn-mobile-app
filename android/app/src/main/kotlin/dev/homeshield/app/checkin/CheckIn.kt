@@ -49,9 +49,7 @@ object CheckIn {
             send(app, enrolled, store)
         } catch (e: Exception) {
             // The Keystore refused to sign, or something equally unexpected.
-            store.recordFailure(System.currentTimeMillis(), "The check-in could not be signed or built (${e.javaClass.simpleName}).")
-            Log.i(LOG_TAG, "check-in: failed_locally")
-            return CallOutcome.Unreachable(e.javaClass.simpleName)
+            CallOutcome.LocalFailure(e.javaClass.simpleName).also { store.recordFailure(System.currentTimeMillis(), describeCheckIn(it)) }
         }
         // A word and a number only, so the line is safe for the system log.
         Log.i(LOG_TAG, "check-in: ${logWord(outcome)}" + if (outcome is CallOutcome.Accepted) " interval=${store.history().intervalSeconds}" else "")

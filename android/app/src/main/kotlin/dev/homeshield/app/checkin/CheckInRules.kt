@@ -26,6 +26,7 @@ fun logWord(outcome: CallOutcome): String = when (outcome) {
     CallOutcome.BadAnswer -> "bad_answer"
     CallOutcome.PinMismatch -> "pin_mismatch"
     is CallOutcome.Unreachable -> "unreachable"
+    is CallOutcome.LocalFailure -> "failed_locally"
 }
 
 /** True when trying again later, unchanged, could succeed. */
@@ -58,6 +59,8 @@ fun describeEnrollment(outcome: CallOutcome): String = when (outcome) {
     is CallOutcome.Unreachable ->
         "The server did not answer (${outcome.kind}). Check that the WireGuard tunnel is connected. " +
             "If admin.sh devices on the server shows a new device anyway, revoke it, then make a new link."
+    is CallOutcome.LocalFailure ->
+        "This phone could not make its key (${outcome.kind}), so nothing was sent to the server. Tap Enroll and open the link again."
 }
 
 /** What the Server screen says after a check-in attempt. */
@@ -75,6 +78,7 @@ fun describeCheckIn(outcome: CallOutcome): String = when (outcome) {
         "Something answered at the server's address with a different certificate from the one confirmed at enrollment. " +
             "Nothing was sent to it. If you replaced the server, reset the enrollment and enroll again."
     is CallOutcome.Unreachable -> "The server did not answer (${outcome.kind}). Is the WireGuard tunnel connected?"
+    is CallOutcome.LocalFailure -> "The check-in could not be signed or built on this phone (${outcome.kind}). Nothing was sent."
 }
 
 /** A warning the phone raises itself, because the server cannot be reached to say it. */

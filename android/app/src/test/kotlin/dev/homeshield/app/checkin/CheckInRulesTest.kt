@@ -16,6 +16,7 @@ class CheckInRulesTest {
         CallOutcome.Accepted(1, 3600, null), CallOutcome.ClockSkew(2_000, 1_000), CallOutcome.Refused,
         CallOutcome.Rejected("too many posture items"), CallOutcome.TooMany, CallOutcome.ServerError(500),
         CallOutcome.BadAnswer, CallOutcome.PinMismatch, CallOutcome.Unreachable("ConnectException"),
+        CallOutcome.LocalFailure("ProviderException"),
     )
 
     @Test
@@ -68,6 +69,16 @@ class CheckInRulesTest {
             assertTrue(describeEnrollment(outcome), "admin.sh devices" in describeEnrollment(outcome))
         }
         assertTrue("WireGuard" in describeCheckIn(CallOutcome.Unreachable("ConnectException")))
+    }
+
+    @Test
+    fun `a failure on the phone itself is not blamed on the server or the tunnel`() {
+        val failed = CallOutcome.LocalFailure("ProviderException")
+        assertEquals("failed_locally", logWord(failed))
+        for (text in listOf(describeEnrollment(failed), describeCheckIn(failed))) {
+            assertTrue(text, "(ProviderException)" in text && "othing was sent" in text)
+            assertFalse(text, "WireGuard" in text || "did not answer" in text)
+        }
     }
 
     private val hour = 3600 * 1000L

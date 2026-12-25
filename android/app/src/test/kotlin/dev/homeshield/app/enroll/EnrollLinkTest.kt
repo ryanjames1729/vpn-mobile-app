@@ -66,6 +66,9 @@ class EnrollLinkTest {
             "https://user@10.8.0.1:8443", "https://10.8.0.1:0", "https://10.8.0.1:70000", "https://10.8.0.1:-1",
             "https://10.8.0.256:8443", "https://10.8.0:8443", "https://10.8.0.1.evil.example:8443", "https://010.8.0.1.:8443",
             "HTTPS://10.8.0.1:8443", "ftp://10.8.0.1", "10.8.0.1:8443", "",
+            // Written with leading zeros, an address reads as 10.x here and as something else to a resolver.
+            "https://010.8.0.1:8443", "https://10.08.0.1:8443", "https://10.8.0.01:8443", "https://0010.8.0.1:8443",
+            "https://0x0a.8.0.1:8443", "https://10.8.1:8443", "https://168431617:8443",
         )
         for (url in refused) {
             assertTrue(url, parseEnrollLink(TestLinks.link(url = url)) is ParsedLink.Bad)
@@ -77,7 +80,8 @@ class EnrollLinkTest {
         assertTrue(isPrivateIpv4("10.0.0.0") && isPrivateIpv4("10.255.255.255"))
         assertTrue(isPrivateIpv4("172.16.0.0") && isPrivateIpv4("172.31.255.255"))
         assertTrue(isPrivateIpv4("192.168.0.0") && isPrivateIpv4("192.168.255.255"))
-        for (host in listOf("9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.1.1", "192.169.1.1", "10.1.1", "10.1.1.1.1", "10.1.1.999", "a.b.c.d", "")) {
+        for (host in listOf("9.255.255.255", "11.0.0.0", "172.15.255.255", "172.32.0.0", "192.167.1.1", "192.169.1.1", "10.1.1", "10.1.1.1.1", "10.1.1.999", "a.b.c.d", "",
+            "010.1.1.1", "10.01.1.1", "10.1.1.00", "192.168.001.1", "172.016.0.1", " 10.1.1.1", "10.1.1.1 ", "10.1.1.1\n")) {
             assertFalse(host, isPrivateIpv4(host))
         }
     }

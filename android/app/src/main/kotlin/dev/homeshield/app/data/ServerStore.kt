@@ -2,8 +2,10 @@ package dev.homeshield.app.data
 
 import android.content.Context
 import androidx.core.content.edit
+import dev.homeshield.app.enroll.PIN_BYTES
 import dev.homeshield.app.enroll.decodeBase64Url
 import dev.homeshield.app.enroll.encodeBase64Url
+import dev.homeshield.app.net.Hs1
 
 /** What the phone remembers about its server. None of it is secret: the key itself is in the Keystore. */
 data class Enrolled(
@@ -38,7 +40,8 @@ class ServerStore(context: Context) {
     fun enrolled(): Enrolled? {
         val url = prefs.getString(URL, null) ?: return null
         val pin = prefs.getString(PIN, null)?.let(::decodeBase64Url) ?: return null
-        val deviceId = prefs.getString(DEVICE_ID, null) ?: return null
+        val deviceId = prefs.getString(DEVICE_ID, null)?.takeIf(Hs1::validDeviceId) ?: return null
+        if (pin.size != PIN_BYTES) return null
         return Enrolled(
             url, pin, deviceId,
             name = prefs.getString(NAME, "").orEmpty(),
@@ -47,7 +50,8 @@ class ServerStore(context: Context) {
         )
     }
 
-    fun isEnrolled(): Boolean = prefs.contains(DEVICE_ID)
+    /** False too when what is stored is damaged: the app then offers to enroll again, and never uses half an enrollment. */
+    fun isEnrolled(): Boolean = enrolled() != null
 
     fun saveEnrollment(enrolled: Enrolled, intervalSeconds: Long) {
         prefs.edit(commit = true) {

@@ -2,10 +2,10 @@ package dev.homeshield.app.net
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
-import android.security.keystore.StrongBoxUnavailableException
 import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.PrivateKey
+import java.security.ProviderException
 import java.security.Signature
 import java.security.spec.ECGenParameterSpec
 
@@ -45,7 +45,9 @@ object KeystoreDeviceKey {
         val strongBox = try {
             generate(challenge, strongBox = true)
             true
-        } catch (e: StrongBoxUnavailableException) {
+        } catch (e: ProviderException) {
+            // StrongBoxUnavailableException is one of these. Some phones that claim
+            // StrongBox fail there with another; the phone's main secure hardware is tried either way.
             generate(challenge, strongBox = false)
             false
         }

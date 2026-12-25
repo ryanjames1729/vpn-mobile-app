@@ -122,6 +122,8 @@ The API creates one self-signed EC P-256 certificate the first time it starts, w
 
 The **pin** is the base64url SHA-256 of the certificate's public key (SPKI). It is not secret. Its **fingerprint**, for a person to compare by eye, is the first 8 bytes of that hash as four groups of hex, for example `3FA9-01C2-77B0-E4D1`. The homeshield app receives it in the enrollment link and from then on accepts only a server certificate with that public key. System certificate authorities are not consulted.
 
+How the app does that (built in M11, `net/PinnedHttps.kt`): the pin is the whole of the trust decision. The app hashes the public key of the certificate the server presents and compares it with the pin, during the handshake and again on the finished session before any request is sent. Certificate authorities are not asked, so no authority, and no certificate installed on the phone, can stand in for the server. The certificate's name and dates are not checked either: it is self-signed for an address, and a wrong clock on the phone must not cut the phone off from its server. The app speaks TLS 1.3 only, as the server does, ignores any proxy set on the phone, and follows no redirects. `testdata/pin-example.json` holds one certificate with its pin and fingerprint; the server's tests and the app's tests both compute them from it, so the two cannot come to disagree about what a pin is.
+
 The ntfy app is a separate program with its own trust settings. When it first meets the server it shows the certificate and asks whether to trust it; what it shows is the SHA-256 of the whole certificate, not our pin. `scripts/admin.sh pin` prints that value too ("certificate sha256"), so it can be compared before accepting. A browser on the second subscriber shows the same value.
 
 Changing the certificate means re-enrolling. That is deliberate: the only planned change is the migration to the MacBook, which re-enrolls anyway.
@@ -201,13 +203,13 @@ Enrollment binds one phone to one server and happens once per server.
 
 1. **Server.** `enroll.sh <device-name>` creates a random 32-byte token, stores only its hash with a 15-minute expiry, and prints the server's fingerprint and a QR code containing:
    `homeshield://enroll?u=https://10.8.0.1:8443&p=<pin>&t=<token>&n=<device-name>`
-2. **Phone, arm.** Ryan opens homeshield and taps "Enroll". The app accepts an enrollment link for the next 5 minutes only. Outside that window, and whenever the app is already enrolled, enrollment links are ignored (T3).
-3. **Phone, scan.** Ryan scans the QR code with the system camera, which opens the link in homeshield. The app needs no camera permission. A manual paste field does the same job.
-4. **Phone, confirm.** The app shows the server address and the pin as a short fingerprint. `enroll.sh` prints the same fingerprint. Ryan compares and confirms.
+2. **Phone, arm.** Ryan opens homeshield and taps "Enroll" on the Server tab. The app accepts an enrollment link for the next 5 minutes only. Outside that window, and whenever the app is already enrolled, enrollment links are ignored (T3). The first usable link closes the window: a second link, from anywhere, is refused until the first is confirmed or cancelled.
+3. **Phone, scan.** Ryan scans the QR code with the system camera, which opens the link in homeshield. The app needs no camera permission. A manual paste field does the same job. The link is checked before it is shown: it must have exactly the four parts above, each once; the server must be `https://` followed by a private IPv4 address (10.x, 172.16 to 172.31, 192.168.x) and an optional port, with nothing else; the pin and the token must each decode to 32 bytes; the name must be a device name. A name instead of an address, a public address, and the phone's own address (127.x) are refused, so a link cannot point the app at a server on the internet or at another app on the phone.
+4. **Phone, confirm.** The app shows the server address, the pin as a short fingerprint, and the device name. `enroll.sh` prints the same fingerprint. Ryan compares and confirms. A link that is not confirmed lapses 5 minutes after it arrived. The token is held in memory only until then: it is never written to storage or to the log.
 5. **Phone, key.** The app generates an EC P-256 key pair in the Android Keystore: StrongBox if available, signing only, non-exportable, usable without user presence (the background worker must sign), with the attestation challenge set to the SHA-256 of the token.
 6. **Phone to server.** `POST /v1/enroll` over TLS pinned to `p`, signed with the new key (section 4), with the JSON body `{"token", "public_key", "attestation": [...]}`: the token, the public key (DER SubjectPublicKeyInfo) and the attestation certificate chain, leaf first. The device name is not sent; the server uses the name the token was created with.
 7. **Server.** Checks that the token is known, unexpired and unused (it is looked up by its SHA-256, so the token itself is never compared or stored), accepts only an EC P-256 public key, verifies the request signature against the submitted public key, then in one database transaction marks the token used and stores the device with a random ID, the attestation chain and the tunnel address the request came from, so two requests racing with one token cannot both succeed. A refused attempt does not use the token up. It raises a "device enrolled" alert (from M8). Returns the device ID, server time and check-in interval.
-8. **Phone.** Stores server address, pin and device ID. Schedules check-ins.
+8. **Phone.** Stores server address, pin, device ID and device name, schedules check-ins, and sends the first report at once. If the server does not accept the enrollment, the new key is deleted and nothing is stored.
 
 The attestation chain is stored and not verified in v1. See "The self-grading limit" in the threat model.
 
@@ -258,6 +260,8 @@ A 401 caused by clock skew includes the server time so the app can tell Ryan his
 
 **Shared test vectors.** `testdata/signing-vectors.json` holds fixed inputs with their expected canonical strings, signatures over them, the public key that verifies those signatures, and whether each must be accepted or refused. The Go server and the Kotlin client both run them, so the two implementations cannot drift. ECDSA signatures differ on every run, so a client is checked by building the same canonical strings and reaching the same accept or refuse verdicts, not by reproducing the signatures. The private key that made them was thrown away; no private key is in the repository.
 
+`testdata/header-cases.json` does the same for step 1 of the server's checks: sets of headers, each marked well-formed or not. The server's parser must agree with every verdict, and the app's tests hold the headers its signer produces to the same rules, over several hundred signed requests.
+
 Responses are not signed. Their authenticity rests on the pinned TLS connection.
 
 ## 5. Check-in
@@ -302,6 +306,10 @@ The words the phone uses, fixed by a unit test in the app:
 | `access` | `accessibility`, `device_admin`, `notification_listener`, `overlay`, `usage_access`, `all_files`, `install_packages` |
 | `source` | `play`, `other_installer` (another store, a browser, a management tool), `local_file`, `adb`, `preinstalled`, `unknown` (Android has no record) |
 
+What the phone sends when it cannot read something (built in M11, `checkin/Report.kt`): if no posture item could be judged there is no score, and `score` is sent as 0, since the server needs a number and a phone on which nothing can be read should look bad, not fine. If the list of apps could not be read, `total` is 0 and no app is named; nothing is made up. A version or patch level in an unexpected form is sent as `unknown`.
+
+`testdata/report-example.json` is a report written by the app's own builder from a fixed phone state. The app's tests fail if the builder's output changes, and the server's tests feed the same file to the server's validator, so a report the app can produce is one the server accepts.
+
 An app is named when its source is anything but `play` or `preinstalled`, or when it holds any of the seven kinds of access. A preinstalled app that holds access is therefore named. The server treats the first report as a baseline, so the ones that come with the phone raise no alert; one that gains access later does.
 
 ### 5.2 Response
@@ -316,8 +324,18 @@ An app is named when its source is anything but `play` or `preinstalled`, or whe
 
 | Worker | Period | Network | Does |
 |---|---|---|---|
-| Audit | 15 minutes (the Android minimum) | None | Compares the installed apps with the last list and raises a local notification for new ones (built in M10). From M11 it also recomputes posture and requests an immediate check-in if something changed |
+| Audit | 15 minutes (the Android minimum), and once whenever the app comes to the front or an app is installed or removed while it is open | None | Compares the installed apps with the last list and raises a local notification for new ones (M10). On an enrolled phone it then recomputes the report, and asks for an immediate check-in if it differs from the last one sent (M11) |
 | Check-in | `interval_seconds`, default 1 hour | Connected | Sends the current report |
+| Check-in, once | When asked for: after enrollment, after a change, and from "Check in now" | Connected | The same, as soon as Android allows |
+
+Built in M11 (`checkin/`, `work/CheckInWorker.kt`):
+
+- **The interval is the server's,** within limits: the phone follows `interval_seconds` between 15 minutes (Android runs periodic work no more often) and 24 hours. A new value takes effect from the next period.
+- **"Differs" means differs in what the alert rules look at:** the score, each item's state, and the apps named with their access. The time and the app version are left out of the comparison, so an unchanged phone does not send early.
+- **A failed check-in is tried again** a few times, with growing waits, when trying again could help (no answer, a server error, "slow down"). A refusal, a rejected report and a wrong certificate are not retried until the next period: nothing would change.
+- **A wrong certificate ends the attempt before anything is sent.** The screen and the log say so (`check-in: pin_mismatch`).
+- **A clock more than 5 minutes off** is reported with the size and direction of the difference, from the server's time in the refusal (section 4).
+- **The phone's log** records one line per attempt with the outcome as a single word. It never carries the server's address, the device ID, a token or the server's message.
 
 Android may delay background work for apps that are rarely opened. The M3 probe measures the real cadence, and the missed-check-in threshold (12 hours) is deliberately loose for that reason.
 
@@ -349,7 +367,7 @@ Authentication failures (bad signature, replayed nonce, unknown device) are coun
 
 Alert text is built on the server from values that were validated when the report was accepted (identifiers, package names, the device name the owner chose). The server knows a check only by its ID, so a push says `screen_lock`, not "Screen lock"; the app has the readable names.
 
-Local notifications raised by the app itself, with no server involved: VPN not active, kill switch off, new app installed, check-in failing for more than 3 hours.
+Local notifications raised by the app itself, with no server involved: VPN not active, kill switch off, new app installed, check-in failing for more than 3 hours. The first two and the last exist because the server cannot say them: with the tunnel down, no report arrives and no push can be trusted to. They are raised only on an enrolled phone, only for a clear "fail" (an item that cannot be read raises nothing), once each, and are taken down when the cause is gone. "Failing" means the last attempt failed and more than 3 hours have passed since the last accepted report, or since enrollment if there has been none.
 
 ## 7. Data model and retention
 
@@ -381,16 +399,17 @@ One Gradle module. Kotlin, Jetpack Compose, Material 3. minSdk 34, compileSdk an
 | `posture` | One class per check behind a common interface; scoring |
 | `device` | The types shared by everything that reads the phone: a value or the reason it was refused, and the rule for app-op permissions |
 | `audit` | App inventory, high-risk access detection, install source, the stored package list and its comparison |
-| `enroll` | Deep-link handling, arming window, confirmation, key generation |
-| `net` | Pinned TLS client, request signer |
+| `enroll` | Enrollment link checks, the 5-minute window, the activity that receives a link |
+| `net` | Pinned TLS client, request signer, the device key in the Keystore, the two server calls |
+| `checkin` | The report, the rules around a check-in, the phone's own warnings |
 | `work` | Audit and check-in workers |
 | `notify` | Notification channels and local alerts |
 | `ui` | Screens: Posture, Apps, Server, Diagnostics |
-| `data` | Preferences, from M11. Until then the only stored state is the audit's list of package names |
+| `data` | What the app remembers about its server |
 
-Stored state is kept in Android's `SharedPreferences`, in the app's private storage, with no database. The plan named DataStore; the one thing stored so far is a set of package names that a background job writes and must have on disk before its process ends, which a synchronous `commit` does without another library.
+Stored state is kept in Android's `SharedPreferences`, in the app's private storage, with no database: the audit's list of package names, and for the server its address, pin, device ID, device name, check-in interval, and when the last attempts were made and how they ended. None of it is secret; the one secret, the device key, is in the Keystore. The plan named DataStore; what is stored is small, and a background job must have it on disk before its process ends, which a synchronous `commit` does without another library.
 
-Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkManager, OkHttp (from M11), kotlinx.serialization. No dependency-injection framework, no analytics, no crash reporter, no WebView, no Google Play services.
+Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkManager, kotlinx.serialization. The plan named OkHttp for the pinned connection. Android's own `HttpsURLConnection` does the two requests the app makes, with a trust check of our own that accepts one key (section 2.5), so the app carries no HTTP library and one less dependency to keep patched. No dependency-injection framework, no analytics, no crash reporter, no WebView, no Google Play services.
 
 ### 8.2 Permissions
 
@@ -407,13 +426,13 @@ Every permission in the merged manifest must appear in this table. CI compares t
 | `RECEIVE_BOOT_COMPLETED`, `WAKE_LOCK`, `FOREGROUND_SERVICE` | Normal | Not requested by homeshield directly. Merged in by WorkManager so scheduled work survives a reboot |
 | `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` | Signature, defined by the app itself | Not requested by homeshield directly. Added by AndroidX core as `dev.homeshield.app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION` so the app's own runtime-registered receivers cannot be reached by other apps. It grants nothing outside the app |
 
-Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. If the M3 probe shows that the tunnel address needs the Local Network permission after all, it is added here with its reason before it is added to the manifest.
+Deliberately **not** requested: camera, location, contacts, storage, phone state, usage access, local network access, overlay, accessibility, device admin, VPN service. M11 added no permission. Android 17 keeps apps that target it off the local network unless they hold the Local Network permission, and its documentation leaves VPN connections out of that rule, so reaching `10.8.0.1` through the tunnel should need nothing. That is not confirmed on the phone until the server is deployed (M6 hands-on, acceptance check 10). If it turns out to be needed, the permission is added here with its reason before it is added to the manifest.
 
 ### 8.3 Hardening
 
 - `allowBackup="false"` and no data extraction rules that include app data.
-- homeshield's own exported components: the launcher activity and, from M11, the enrollment link activity. Nothing else. Libraries add three more exported components, each guarded by a permission only the system holds: WorkManager's job service (`BIND_JOB_SERVICE`) and two diagnostic receivers from WorkManager and the AndroidX profile installer (`DUMP`).
-- Cleartext traffic disabled. The TLS client trusts exactly one public key.
+- homeshield's own exported components: the launcher activity and the enrollment link activity (`EnrollLinkActivity`, which any app or web page can start with a `homeshield://enroll` link). The second does one thing: it hands the link's text to the window described in section 3 and opens the Server tab. It draws nothing, keeps nothing, and a link sent outside the window changes nothing but a line on that tab saying a link was ignored. Nothing else is exported. Libraries add three more exported components, each guarded by a permission only the system holds: WorkManager's job service (`BIND_JOB_SERVICE`) and two diagnostic receivers from WorkManager and the AndroidX profile installer (`DUMP`).
+- Cleartext traffic disabled. The TLS client trusts exactly one public key, speaks TLS 1.3 only, uses no proxy and follows no redirects.
 - Release builds are minified, not debuggable, and signed only in CI.
 - The device key never leaves the Keystore; the app stores no other secret.
 

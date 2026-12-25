@@ -100,28 +100,32 @@ boot_diagnostics() {
   -gpu swiftshader_indirect -accel on -memory 4096 -cores 2 >"$work/emulator.log" 2>&1 &
 emulator_pid=$!
 
-echo "waiting for the emulator to boot"
-booted=""
-for _ in $(seq 1 120); do
-  if ! kill -0 "$emulator_pid" 2>/dev/null; then
-    echo "the emulator exited early" >&2
+wait_for_boot() {
+  local booted=""
+  for _ in $(seq 1 120); do
+    if ! kill -0 "$emulator_pid" 2>/dev/null; then
+      echo "the emulator exited early" >&2
+      boot_diagnostics
+      exit 1
+    fi
+    # A bounded call instead of "adb wait-for-device", which waits forever if
+    # the emulator never comes up.
+    if [[ "$(timeout 15 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
+      booted=1
+      break
+    fi
+    sleep 5
+  done
+  if [[ -z "$booted" ]]; then
+    echo "the emulator did not boot in 10 minutes" >&2
     boot_diagnostics
     exit 1
   fi
-  # A bounded call instead of "adb wait-for-device", which waits forever if
-  # the emulator never comes up.
-  if [[ "$(timeout 15 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == "1" ]]; then
-    booted=1
-    break
-  fi
-  sleep 5
-done
-if [[ -z "$booted" ]]; then
-  echo "the emulator did not boot in 10 minutes" >&2
-  boot_diagnostics
-  exit 1
-fi
-echo "emulator booted: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'), SDK $("$adb" shell getprop ro.build.version.sdk | tr -d '\r')"
+}
+
+echo "waiting for the emulator to boot"
+wait_for_boot
+echo "emulator booted: Android $("$adb" shell getprop ro.build.version.release | tr -d '\r'), SDK $("$adb" shell getprop ro.build.version.sdk | tr -d '\r'), $("$adb" shell getprop ro.build.type | tr -d '\r') build"
 
 timeout 180 "$adb" install "$apk"
 # The test counts the app's log lines from start to end, so the log must not roll over.
@@ -692,7 +696,22 @@ if [[ -n "$api" ]]; then
     tap_text "They match: enroll"
     wait_for_log 'enroll: ' "$before"
     enroll_word="$(last_log 'enroll: ' | cut -d' ' -f2)"
+    if [[ "$enroll_word" != "accepted" ]]; then
+      # Look again, so that what the app says about the failure is in the output.
+      sleep 2
+      locate exact "Server" >/dev/null || true
+      echo "server: enrollment ended as \"$enroll_word\"; the screen says:"
+      show_screen | grep -v -e ' Posture$' -e ' Apps$' -e ' Diagnostics$' | cut -d' ' -f3- | sed 's/^/    /'
+    fi
   }
+
+  # Can the emulator reach the server at all? Asked as the shell user, which Android's
+  # rules for apps do not apply to.
+  if "$adb" shell "nc -w 5 10.0.2.2 $server_port </dev/null" >/dev/null 2>&1; then
+    echo "server: the emulator's shell can open a connection to 10.0.2.2:$server_port"
+  else
+    echo "server: the emulator's shell could NOT open a connection to 10.0.2.2:$server_port (or has no nc)"
+  fi
 
   enroll_through_the_screen
   echo "server: the app asked to confirm $fingerprint, the fingerprint the server prints"
@@ -701,11 +720,15 @@ if [[ -n "$api" ]]; then
     # ask for. On the owner's phone the server is reached through the VPN, which that rule leaves
     # alone. Here it is reached over the emulator's ordinary network, so the rule is lifted for the test.
     echo "server: not reachable over the emulator's local network; lifting Android's local-network restriction for the test"
-    show_screen
     "$adb" shell am compat disable RESTRICT_LOCAL_NETWORK "$package" || true
-    sleep 2
+    # Android applies the change to an app's network access when the phone starts.
+    "$adb" reboot
+    sleep 10
+    wait_for_boot
+    "$adb" logcat -G 16M || true
+    sleep 10
     timeout 60 "$adb" shell am start -W -n "$package/.MainActivity" >/dev/null
-    sleep 3
+    wait_for_posture_run 0
     open_server_tab
     enroll_through_the_screen
   else

@@ -39,7 +39,9 @@ const val TOKEN_BYTES = 32
 
 private val NAME = Regex("^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$")
 private val BASE64URL = Regex("^[A-Za-z0-9_-]*$")
-private val IPV4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$")
+// No leading zeros: some resolvers read "010" as octal 8, others as a name to look up.
+private const val OCTET = "(0|[1-9]\\d{0,2})"
+private val IPV4 = Regex("^$OCTET\\.$OCTET\\.$OCTET\\.$OCTET$")
 
 /**
  * The short form of a pin that a person compares by eye: the first 8 bytes
@@ -68,7 +70,9 @@ fun encodeBase64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPa
  * The server must be reached by a private IPv4 address, which is what a
  * WireGuard tunnel address is. A name, a public address or this phone
  * itself (127.x) is refused: the API is never on the public internet, and an
- * app on this phone must not be able to pose as the server.
+ * app on this phone must not be able to pose as the server. Only the plain
+ * form of an address is accepted (four decimal numbers, no leading zeros),
+ * so the address shown to the owner is the one that is connected to.
  */
 fun isPrivateIpv4(host: String): Boolean {
     val parts = IPV4.matchEntire(host)?.groupValues?.drop(1)?.map { it.toInt() } ?: return false

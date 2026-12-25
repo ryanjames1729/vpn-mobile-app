@@ -35,6 +35,9 @@ sealed interface CallOutcome {
 
     /** No answer: no tunnel, no network, a timeout. [kind] is the error's class name only. */
     data class Unreachable(val kind: String) : CallOutcome
+
+    /** The phone could not make or use its key, or build the request. Nothing was sent. */
+    data class LocalFailure(val kind: String) : CallOutcome
 }
 
 @Serializable

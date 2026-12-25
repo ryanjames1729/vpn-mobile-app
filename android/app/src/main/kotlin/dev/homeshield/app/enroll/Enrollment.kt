@@ -74,15 +74,24 @@ object Enrollment {
                     Enrolled(link.serverUrl, link.pin, outcome.deviceId!!, link.name, System.currentTimeMillis(), key.strongBox),
                     interval,
                 )
-                CheckInWorker.schedule(app, interval, replace = true)
-                CheckInWorker.requestNow(app)
             }
             outcome
         } catch (e: Exception) {
-            // The Keystore could not make or use the key.
-            CallOutcome.Unreachable(e.javaClass.simpleName)
+            // The Keystore could not make or use the key. The request is signed before it is sent, so nothing went out.
+            CallOutcome.LocalFailure(e.javaClass.simpleName)
         }
-        if (outcome !is CallOutcome.Accepted) KeystoreDeviceKey.delete()
+        if (outcome is CallOutcome.Accepted) {
+            // The phone is enrolled from here on, whatever happens to the scheduling:
+            // the key must not be deleted, and the app schedules again at its next start.
+            try {
+                CheckInWorker.schedule(app, nextIntervalSeconds(outcome.intervalSeconds), replace = true)
+                CheckInWorker.requestNow(app)
+            } catch (e: Exception) {
+                Log.w(LOG_TAG, "enroll: scheduling failed (${e.javaClass.simpleName})")
+            }
+        } else {
+            KeystoreDeviceKey.delete()
+        }
         Log.i(LOG_TAG, "enroll: ${logWord(outcome)}")
         return outcome
     }
