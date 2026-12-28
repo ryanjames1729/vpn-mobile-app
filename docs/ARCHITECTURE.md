@@ -375,17 +375,17 @@ SQLite, one file, in a volume.
 
 | Table | Holds | Purged |
 |---|---|---|
-| `devices` | ID, name, public key, attestation chain, enrolled and revoked times, the tunnel address it enrolled from, last seen, last score | Never; revoked devices are kept as history |
+| `devices` | ID, name, public key, attestation chain, enrolled and revoked times, the tunnel address it enrolled from, last seen, last score | Never; revoked devices are kept as history. This is the one table that keeps something about a phone for good: its name, its key and its last score |
 | `enroll_tokens` | Token hash, device name, expiry, used time | After 24 hours |
 | `checkins` | Device, received time, score, payload JSON | After the retention period |
 | `item_state` | Current state of each posture item per device, and since when | Overwritten in place |
 | `known_risky_apps` | Package, every kind of access seen so far, first and last seen, per device | When not listed in a report for the retention period |
-| `alerts` | Device, rule, key, priority, title and text, created, delivered (and how many tries), resolved | After the retention period |
+| `alerts` | Device, rule, key, priority, title and text, created, delivered (and how many tries), resolved | After the retention period. One exception: the newest alert of each device, rule and key that is still open stays until it is resolved. It is the current state ("this is wrong and has not been put right"), and without it the server could not say "back to normal" later |
 | `nonces` | Device, nonce, expiry | After expiry (minutes) |
 | `auth_failures` | Count of refused requests per day, reason and device. The device is left empty when it is unknown, so a stranger cannot fill the table with made-up IDs; the per-address limit bounds how fast it is written | After the retention period |
 | `meta` | Schema version | Never |
 
-A purge job runs hourly and at start-up. The schema has a version number, stored in `meta`. The tables `item_state`, `known_risky_apps` and `alerts` are version 2; a version 1 database (milestone 7) is upgraded in one transaction when the API first opens it, and a database from a newer version than the program is refused rather than touched. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log uses the same period; ntfy keeps messages 12 hours.
+A purge job runs hourly and at start-up. The schema has a version number, stored in `meta`. The tables `item_state`, `known_risky_apps` and `alerts` are version 2; a version 1 database (milestone 7) is upgraded in one transaction when the API first opens it, and a database from a newer version than the program is refused rather than touched. Retention is 90 days unless `HS_RETENTION_DAYS` says otherwise. AdGuard's query log is set to the same period when its configuration is first written; after that it is changed in AdGuard Home's admin page, not through `.env` (section 2.8). ntfy keeps messages 12 hours. Container logs are capped by size (three files of 10 MB per service), not by age; they hold no report bodies.
 
 ## 8. Android app
 
@@ -413,7 +413,7 @@ Libraries, kept deliberately few: AndroidX core and lifecycle, Compose, WorkMana
 
 ### 8.2 Permissions
 
-Every permission in the merged manifest must appear in this table. CI compares the two and fails on a mismatch.
+Every permission in the merged manifest must appear in this table. CI compares the two and fails on a mismatch. Names are written without Android's prefix (`android.permission.`) or the app's own package; a permission from any other namespace would have to be written in full, so it cannot pass under a familiar short name.
 
 | Permission | Kind | Why it is needed |
 |---|---|---|
@@ -444,7 +444,7 @@ Each item is `pass`, `fail` or `unknown`. `unknown` shows as "Check manually" wi
 |---|---|---|---|
 | `lock_screen_set` | Critical | A secure lock screen is set | The read is refused |
 | `lock_strength` | High | Android's strength bucket is medium or high | The read is refused |
-| `vpn_active` | Critical | The active network is a VPN | The phone has no connection at all |
+| `vpn_active` | Critical | The active network is a VPN. Fails when it is not, and also when Android gives the app no network although Wi-Fi or mobile data is there and no VPN is up: that is what a dropped tunnel looks like with "Block connections without VPN" on (found in the Phase 4 review; to be confirmed on the phone) | The phone has no connection at all, for example airplane mode |
 | `vpn_lockdown` | High | `always_on_vpn_lockdown` reads `1` ("Block connections without VPN") | Android holds no value for it, which is what the phone reported before any VPN was set up |
 | `root_indicators` | Critical | No `su` binary in the usual places and no test-keys build | The read is refused |
 | `patch_age` | High | The security patch is 60 days old or less | The patch level is not a date, or is dated more than 31 days after the phone's own date (a wrong clock) |
@@ -596,7 +596,7 @@ Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A fai
 | Gradle | Version catalog with exact versions, no dynamic versions; wrapper checksum verified |
 | Go | Modules pinned by hash in `go.sum`; built with `-mod=readonly` after `go mod verify`, in a Go image pinned by digest |
 | Updates | Dependabot for Gradle, Go modules, Docker, Compose and GitHub Actions. It does not cover Alpine packages; rebuilding the image picks up their fixes |
-| Secrets | gitleaks in CI on every push; `.env` and keystores gitignored |
+| Secrets | gitleaks in CI on every push, with its built-in rules and two of our own for the secrets this project produces (the passwords and token in `.env`, WireGuard keys); CI first proves the scanner catches a made-up example of each. `.env`, peer files and keystores gitignored |
 | Release | Tag-triggered workflow only. Builds, signs with the keystore from secrets, verifies with `apksigner`, publishes the APK and its SHA-256 |
 | Install | `adb install`. SETUP.md records the signing certificate fingerprint to compare against |
 | Test-only build | A third build type, `smoke`, is the release build plus the Local Network permission (`android/app/src/smoke`). The emulator test installs it to enroll with a server on the emulator's ordinary network, which Android 17 closes to apps without that permission. The release workflow never builds it, and the permission check in CI runs on the release APK |
@@ -608,7 +608,7 @@ Five bad wipe codes disable wipe commands for 24 hours and raise an alert. A fai
 | Architecture | arm64 | arm64 |
 | Docker | Native on Ubuntu | Inside a Linux VM (OrbStack, or Colima) |
 | WireGuard | Kernel module | Kernel module if the VM has it, otherwise the userspace fallback in the image |
-| Public port | Cloud network rule plus host firewall rule | Router port forward, if the ISP allows inbound |
+| Public port | Cloud network rule (Oracle's security list). On the VM itself Docker opens the published port; no separate host rule is added, and `ufw` stays off | Router port forward, if the ISP allows inbound |
 | Differences in the repo | `.env` only | `.env` only |
 
 Moving from one to the other is a fresh install, not a copy: new keys, new certificate, new enrollment. See the migration checklist in SETUP.md (written in M12).

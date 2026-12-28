@@ -101,6 +101,8 @@ class CheckInRulesTest {
     @Test
     fun `the vpn dropping and the kill switch going off each raise their own warning`() {
         assertEquals(listOf(NOTICE_VPN_DOWN), notices(FakePhoneState(vpn = Read.Ok(VpnState.NOT_VPN))))
+        // The tunnel dropped with the kill switch on: the owner is told, though nothing can reach the server.
+        assertEquals(listOf(NOTICE_VPN_DOWN), notices(FakePhoneState(vpn = Read.Ok(VpnState.HELD_WITHOUT_VPN))))
         assertEquals(listOf(NOTICE_LOCKDOWN_OFF), notices(FakePhoneState().apply { secure["always_on_vpn_lockdown"] = Read.Ok("0") }))
         val both = FakePhoneState(vpn = Read.Ok(VpnState.NOT_VPN)).apply { secure["always_on_vpn_lockdown"] = Read.Ok("0") }
         assertEquals(listOf(NOTICE_VPN_DOWN, NOTICE_LOCKDOWN_OFF), notices(both))

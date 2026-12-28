@@ -84,6 +84,46 @@ else
   echo "ok: secret left in history is detected"
 fi
 
+# 5 to 7. The secrets this project itself produces. Each is made up at run
+#    time in the same shape the real one has, and each must be caught, so a
+#    peer file, a filled-in .env or a notification token cannot be committed
+#    by mistake. (All three are also gitignored; this is the second line.)
+
+# expect_caught <directory> <file> <what it is>
+expect_caught() {
+  git -C "$1" add -f "$2"
+  git -C "$1" commit --quiet -m "add $2"
+  if scan "$1"; then
+    echo "FAIL: $3 was not detected" >&2
+    failures=$((failures + 1))
+  else
+    echo "ok: $3 is detected"
+  fi
+}
+
+# 5. A WireGuard peer file: 32 random bytes in base64, as `wg genkey` and
+#    `wg genpsk` print. Each key is tried alone, so one cannot hide a miss
+#    of the other.
+for field in PrivateKey PresharedKey; do
+  new_repo "$work/wg-$field"
+  printf '[Interface]\nAddress = 10.8.0.2/32\n%s = %s\n' "$field" "$(openssl rand -base64 32)" >"$work/wg-$field/phone.conf"
+  expect_caught "$work/wg-$field" phone.conf "a WireGuard $field in a peer file"
+done
+
+# 6. A filled-in .env: each password as init.sh generates it (32 hex
+#    characters), again one at a time.
+for name in HS_ADGUARD_PASSWORD HS_NTFY_OWNER_PASSWORD; do
+  new_repo "$work/env-$name"
+  printf '%s=%s\n' "$name" "$(openssl rand -hex 16)" >"$work/env-$name/.env"
+  expect_caught "$work/env-$name" .env "$name in a filled-in .env"
+done
+
+# 7. The ntfy token as init.sh generates it: "tk_" and 29 hex characters.
+new_repo "$work/ntfy"
+ntfy_prefix="tk"
+printf 'HS_NTFY_PUBLISH_TOKEN=%s_%s\n' "$ntfy_prefix" "$(openssl rand -hex 16 | cut -c1-29)" >"$work/ntfy/.env"
+expect_caught "$work/ntfy" .env "the ntfy publish token"
+
 if [[ "$failures" -gt 0 ]]; then
   echo "secret scan self-test: $failures failure(s)" >&2
   exit 1

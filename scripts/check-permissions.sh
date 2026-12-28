@@ -27,18 +27,27 @@ find_aapt2() {
 aapt2_bin="$(find_aapt2)" || true
 [[ -n "${aapt2_bin:-}" && -x "$aapt2_bin" ]] || { echo "check-permissions: aapt2 not found; set ANDROID_HOME" >&2; exit 2; }
 
-# Permissions the APK asks for or defines, reduced to their last component,
-# for example android.permission.INTERNET -> INTERNET.
+dump="$("$aapt2_bin" dump permissions "$apk")"
+package="$(sed -n -E 's/^package: ([A-Za-z0-9_.]+).*/\1/p' <<<"$dump" | head -n 1)"
+[[ -n "$package" ]] || { echo "check-permissions: could not read the package name from $apk" >&2; exit 2; }
+
+# Permissions the APK asks for or defines. Only two prefixes are dropped:
+# Android's own (android.permission.INTERNET -> INTERNET) and this app's own
+# package. A permission from any other namespace keeps its full name, so
+# com.example.INTERNET cannot pass as the documented INTERNET.
 mapfile -t in_apk < <(
-  "$aapt2_bin" dump permissions "$apk" |
-    sed -n -E "s/^uses-permission: name='([^']+)'.*/\1/p; s/^permission: ([^ ]+).*/\1/p" |
-    sed -E 's/.*\.//' | sort -u
+  sed -n -E "s/^uses-permission: name='([^']+)'.*/\1/p; s/^permission: ([^ ]+).*/\1/p" <<<"$dump" |
+    awk -v pkg="$package." '
+      index($0, "android.permission.") == 1 { print substr($0, length("android.permission.") + 1); next }
+      index($0, pkg) == 1 { print substr($0, length(pkg) + 1); next }
+      { print }' | sort -u
 )
 
-# Names in the first column of the section 8.2 table.
+# Names in the first column of the section 8.2 table. A permission from
+# another namespace has to be written there in full.
 mapfile -t documented < <(
   awk '/^### 8\.2 /{on=1; next} /^### /{on=0} on && /^\| *`/' "$doc" |
-    cut -d'|' -f2 | grep -oE "\`[A-Z0-9_]+\`" | tr -d "\`" | sort -u
+    cut -d'|' -f2 | grep -oE "\`[A-Za-z0-9_.]+\`" | tr -d "\`" | sort -u
 )
 
 if [[ "${#documented[@]}" -eq 0 ]]; then

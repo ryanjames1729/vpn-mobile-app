@@ -11,6 +11,33 @@ enum class VpnState {
     NO_NETWORK,
     NOT_VPN,
     VPN,
+
+    /**
+     * The phone has a network, no VPN is up on it, and Android gives this app
+     * no connection. That is what "Block connections without VPN" does while
+     * the tunnel is down.
+     */
+    HELD_WITHOUT_VPN,
+}
+
+/** One network as Android lists it: whether it is a VPN, and whether it offers internet access. */
+data class SeenNetwork(val vpn: Boolean, val internet: Boolean)
+
+/**
+ * Decides the VPN state from the connection Android gives this app ([active],
+ * null when it gives none) and every network the phone has ([all]).
+ *
+ * Android gives an app no connection when it is holding that app's traffic.
+ * With the kill switch on and the tunnel down that is every app, so "no
+ * connection" must not be read as "nothing to check": it is the moment the
+ * owner most needs to be told the tunnel is down.
+ */
+fun vpnStateOf(active: SeenNetwork?, all: List<SeenNetwork>): VpnState = when {
+    active != null -> if (active.vpn) VpnState.VPN else VpnState.NOT_VPN
+    // No connection for this app right now (for example while the phone is dozing), but the tunnel is up.
+    all.any { it.vpn } -> VpnState.VPN
+    all.any { it.internet } -> VpnState.HELD_WITHOUT_VPN
+    else -> VpnState.NO_NETWORK
 }
 
 data class RootIndicators(val suBinaries: Int, val testKeysBuild: Boolean)

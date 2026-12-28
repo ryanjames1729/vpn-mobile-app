@@ -3,6 +3,7 @@ package dev.homeshield.app.enroll
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import dev.homeshield.app.checkin.CheckIn
 import dev.homeshield.app.checkin.NOTICE_CHECKIN_FAILING
 import dev.homeshield.app.checkin.NOTICE_LOCKDOWN_OFF
 import dev.homeshield.app.checkin.NOTICE_VPN_DOWN
@@ -100,9 +101,14 @@ object Enrollment {
     fun reset(context: Context) {
         val app = context.applicationContext
         CheckInWorker.cancel(app)
-        KeystoreDeviceKey.delete()
-        ServerStore(app).clear()
-        for (id in listOf(NOTICE_VPN_DOWN, NOTICE_LOCKDOWN_OFF, NOTICE_CHECKIN_FAILING)) Notifications.cancelProtection(app, id)
+        // Waits for a check-in that is already running (at most about half a minute), so it cannot
+        // write its result, or schedule more work, after the enrollment is gone. May block.
+        CheckIn.whileIdle {
+            KeystoreDeviceKey.delete()
+            ServerStore(app).clear()
+            CheckInWorker.cancel(app)
+            for (id in listOf(NOTICE_VPN_DOWN, NOTICE_LOCKDOWN_OFF, NOTICE_CHECKIN_FAILING)) Notifications.cancelProtection(app, id)
+        }
         Log.i(LOG_TAG, "enroll: reset")
     }
 }

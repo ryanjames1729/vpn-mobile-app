@@ -10,3 +10,24 @@ useDefault = true
 # so it no longer looks like one (for example, generate test keys at runtime
 # instead of committing them). Add an allowlist entry only as a last resort,
 # scoped to one path, with a comment explaining why it is safe.
+
+# The built-in rules judge an unlabelled value by how random it looks, and
+# the 32-character passwords that server/scripts/init.sh generates fall
+# under that bar about one time in five. This rule does not guess: any
+# homeshield password, token or secret setting with a value filled in is a
+# finding. `.env.example` leaves these out, and scripts that pass a value on
+# ("$VARIABLE") do not match.
+[[rules]]
+id = "homeshield-env-secret"
+description = "A homeshield password, token or secret with its value filled in, as in server/.env"
+regex = '''(?m)^(?:export[ \t]+)?HS_[A-Z0-9_]*(?:PASSWORD|TOKEN|SECRET)[A-Z0-9_]*[ \t]*=[ \t]*["']?([A-Za-z0-9_+/=-]{16,})'''
+keywords = ["hs_"]
+
+# The same for WireGuard: a private or preshared key is 32 bytes in base64,
+# always 43 characters and "=". The built-in rules miss one now and then,
+# when the random characters happen to fall outside what they expect.
+[[rules]]
+id = "homeshield-wireguard-key"
+description = "A WireGuard private or preshared key, as in a peer file or wg0.conf"
+regex = '''(?m)^[ \t]*(?:PrivateKey|PresharedKey)[ \t]*=[ \t]*([A-Za-z0-9+/]{43}=)'''
+keywords = ["privatekey", "presharedkey"]

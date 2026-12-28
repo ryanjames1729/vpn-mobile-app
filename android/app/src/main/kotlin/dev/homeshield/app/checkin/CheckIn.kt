@@ -83,10 +83,10 @@ object CheckIn {
      * phone's own warnings, and asks for a check-in at once if what the
      * server would be told has changed since the last accepted report.
      */
-    fun afterLook(context: Context) {
+    fun afterLook(context: Context): Unit = synchronized(lock) {
         val app = context.applicationContext
         val store = ServerStore(app)
-        val enrolled = store.enrolled() ?: return
+        val enrolled = store.enrolled() ?: return@synchronized
         val current = current(app)
         updateNotices(app, enrolled, store, current.posture)
         if (current.report.changeDigest() != store.history().lastSentDigest) {
@@ -94,6 +94,12 @@ object CheckIn {
             CheckInWorker.requestNow(app)
         }
     }
+
+    /**
+     * Runs [block] while no check-in or look is in progress. A reset uses it, so that a check-in
+     * that was already running cannot write its result back after the enrollment is gone.
+     */
+    fun <T> whileIdle(block: () -> T): T = synchronized(lock, block)
 
     private fun updateNotices(context: Context, enrolled: Enrolled, store: ServerStore, posture: PostureReport) {
         val wanted = protectionNotices(posture.results, store.history(), enrolled.enrolledAtMillis, System.currentTimeMillis())

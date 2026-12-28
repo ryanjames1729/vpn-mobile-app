@@ -32,13 +32,17 @@ jobs:
       # Inputs reach the scripts as environment variables, never by being
       # pasted into a command line.
       INPUT_VERSION: ${{ inputs.version }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      # The token is given only to the two steps that talk to GitHub, so the
+      # build steps in between (Gradle and everything it downloads) never see
+      # a token that can write to the repository.
       - name: Work out the version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
             version="${GITHUB_REF_NAME#v}"
@@ -103,6 +107,8 @@ jobs:
         run: scripts/check-permissions.sh android/app/build/outputs/apk/release/app-release.apk
 
       - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           apk="homeshield-$HS_VERSION.apk"
           cp android/app/build/outputs/apk/release/app-release.apk "$apk"

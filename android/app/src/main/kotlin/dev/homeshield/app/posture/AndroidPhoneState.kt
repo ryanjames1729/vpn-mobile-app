@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.provider.Settings
@@ -51,18 +52,25 @@ class AndroidPhoneState(private val context: Context) : PhoneState {
 
     override fun vpn(): Read<VpnState> {
         val cm = context.getSystemService(ConnectivityManager::class.java)
-        val caps = read {
-            val network = cm.activeNetwork ?: return Read.Ok(VpnState.NO_NETWORK)
-            cm.getNetworkCapabilities(network)
+        fun seen(network: Network): SeenNetwork? = cm.getNetworkCapabilities(network)?.let {
+            SeenNetwork(
+                vpn = it.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                internet = it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            )
         }
-        return when (caps) {
-            is Read.Refused -> caps
-            is Read.Ok -> when {
-                // The network went away between the two calls.
-                caps.value == null -> Read.Refused("the connection changed while it was being read")
-                caps.value.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> Read.Ok(VpnState.VPN)
-                else -> Read.Ok(VpnState.NOT_VPN)
+        return read {
+            val activeNetwork = cm.activeNetwork
+            val active = if (activeNetwork == null) {
+                null
+            } else {
+                // Null here means the network went away between the two calls.
+                seen(activeNetwork) ?: return Read.Refused("the connection changed while it was being read")
             }
+            // Asked only when this app has no connection: is that because the phone has none,
+            // or because Android is holding traffic while the tunnel is down?
+            @Suppress("DEPRECATION") // there is no other way to ask without waiting for a callback
+            val all = if (active == null) cm.allNetworks.mapNotNull(::seen) else emptyList()
+            vpnStateOf(active, all)
         }
     }
 

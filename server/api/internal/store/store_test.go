@@ -680,3 +680,70 @@ func TestRecoveryClosesOnlyItsOwnAlert(t *testing.T) {
 		t.Errorf("the check that still fails raised %d more alerts", n)
 	}
 }
+
+// An alert that is still open says what is wrong now. If the purge removed
+// it, the server would forget the problem: no "back to normal" note when it
+// is fixed, and nothing in the list while it lasts.
+func TestPurgeKeepsTheNewestOpenAlert(t *testing.T) {
+	s := open(t)
+	enrolled(t, s, "a-device")
+	day := 24 * time.Hour
+	retention := 90 * day
+	good := alerts.Report{Score: 100, Items: items("screen_lock", "pass", "critical")}
+	bad := alerts.Report{Score: 60, Items: items("screen_lock", "fail", "critical")}
+
+	checkin(t, s, "a-device", base.Add(time.Hour), good)
+	if n := checkin(t, s, "a-device", base.Add(2*time.Hour), bad); n != 1 {
+		t.Fatalf("want 1 alert for the lock screen, got %d", n)
+	}
+
+	// 200 days later the lock screen is still off and the alert is long past
+	// retention. The enrollment alert, which is closed, goes. The open one stays.
+	later := base.Add(200 * day)
+	r, err := s.Purge(ctx, later, retention)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.Alerts != 1 {
+		t.Errorf("want only the closed enrollment alert purged, got %d", r.Alerts)
+	}
+	if got := summary(t, s); len(got) != 1 || got[0] != "posture_drop/screen_lock/open" {
+		t.Fatalf("after the purge: %v", got)
+	}
+
+	// The fix is still noticed and announced.
+	if n := checkin(t, s, "a-device", later.Add(time.Hour), good); n != 1 {
+		t.Fatalf("want the \"back to normal\" note, got %d alerts", n)
+	}
+
+	// Once closed, the old alert is ordinary history and goes with the next purge.
+	r, _ = s.Purge(ctx, later.Add(2*time.Hour), retention)
+	if r.Alerts != 1 {
+		t.Errorf("want the closed old alert purged, got %d", r.Alerts)
+	}
+	if got := summary(t, s); len(got) != 1 || got[0] != "posture_drop/screen_lock/closed" {
+		t.Errorf("at the end: %v", got)
+	}
+}
+
+// Of several open alerts of one kind, only the newest outlives retention, so
+// a phone that stays silent for years does not fill the table.
+func TestPurgeKeepsOnlyOneOpenAlertOfAKind(t *testing.T) {
+	s := open(t)
+	enrolled(t, s, "a-device")
+	day := 24 * time.Hour
+	for i := 1; i <= 3; i++ {
+		a := alerts.Alert{Rule: alerts.RuleMissedCheckin, Key: "a-device", Priority: 4, Title: "silent", Body: "silent", Open: true}
+		if err := s.AddAlert(ctx, a, base.Add(time.Duration(i)*day)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, _ := s.Purge(ctx, base.Add(400*day), 90*day)
+	if r.Alerts != 3 { // the enrollment alert and the two older silences
+		t.Errorf("want 3 alerts purged, got %d", r.Alerts)
+	}
+	list, _ := s.Alerts(ctx, 10)
+	if len(list) != 1 || !list[0].CreatedAt.Equal(base.Add(3*day)) {
+		t.Errorf("want only the newest open alert left: %+v", list)
+	}
+}

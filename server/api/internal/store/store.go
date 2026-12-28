@@ -764,6 +764,11 @@ func (p PurgeResult) Total() int64 {
 // check-ins, alerts and failure counters older than retention, apps not
 // listed in a report for that long, enrollment tokens 24 hours past expiry,
 // and nonces past expiry. Devices are never deleted.
+//
+// One kind of old alert is kept: the newest alert of each device, rule and
+// key that is still open. It is not history but the current state, "this is
+// wrong and has not been put right", and the rules read it to say "back to
+// normal" later and to avoid raising the same alert again.
 func (s *Store) Purge(ctx context.Context, now time.Time, retention time.Duration) (PurgeResult, error) {
 	var out PurgeResult
 	cutoff := now.Add(-retention)
@@ -776,7 +781,8 @@ func (s *Store) Purge(ctx context.Context, now time.Time, retention time.Duratio
 		{&out.Tokens, `DELETE FROM enroll_tokens WHERE expires_at < ?`, now.Add(-24 * time.Hour).Unix()},
 		{&out.Nonces, `DELETE FROM nonces WHERE expires_at < ?`, now.Unix()},
 		{&out.Failures, `DELETE FROM auth_failures WHERE last_at < ?`, cutoff.Unix()},
-		{&out.Alerts, `DELETE FROM alerts WHERE created_at < ?`, cutoff.Unix()},
+		{&out.Alerts, `DELETE FROM alerts WHERE created_at < ? AND (resolved_at IS NOT NULL OR id NOT IN (
+			SELECT MAX(id) FROM alerts WHERE resolved_at IS NULL GROUP BY device_id, rule, key))`, cutoff.Unix()},
 		{&out.Apps, `DELETE FROM known_risky_apps WHERE last_seen < ?`, cutoff.Unix()},
 	}
 	for _, step := range steps {

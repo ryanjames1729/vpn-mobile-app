@@ -236,3 +236,8 @@ Reported by the owner from the Pixel 8 Pro, Advanced Protection on, no VPN yet.
 - Posture: score 49, held there by "VPN connected" (critical) failing; without that limit 86. "Block connections without VPN" reads as "check manually" with no VPN configured, as predicted. USB debugging and Private DNS read as passing once put right, and every item opened a fitting Settings page.
 - A new app installed with `adb` while homeshield was open raised the notification, was labelled as sideloaded, and the notification opened the Apps tab. Not reported: the same with homeshield closed (the 15-minute background job).
 - The one app installed by Chrome is a home-screen shortcut (a web app).
+
+## Open after the Phase 4 review (2026-12-28)
+
+- **How a dropped tunnel looks to the app with "Block connections without VPN" on.** The review reasoned that Android then reports no active network to the app, which the app used to read as "no connection" and show as "check manually", with no "VPN is not connected" notification. The app now reads "a network is there, no VPN is up, and I have none" as a failing VPN. This is reasoning from Android's documented behaviour, tested only against a stand-in for the phone. To be seen on the Pixel once the tunnel exists: tunnel off with the kill switch on should show **Fail** and raise the notification; airplane mode should show "check manually".
+- **The secret scanner missed our own passwords about one time in five.** Found by testing it with values in the shape `init.sh` generates (32 hex characters), not by reading its rules. Two rules of our own now cover the `.env` values and WireGuard keys; 100 runs of the self-test in a row passed. The self-test runs in CI.

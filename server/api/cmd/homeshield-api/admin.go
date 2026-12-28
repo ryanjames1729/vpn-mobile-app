@@ -190,8 +190,8 @@ func admin(cfg config, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "purged: %d check-ins, %d enrollment tokens, %d nonces, %d failure counters\n",
-			result.Checkins, result.Tokens, result.Nonces, result.Failures)
+		fmt.Fprintf(out, "purged: %d check-ins, %d alerts, %d app records, %d enrollment tokens, %d nonces, %d failure counters\n",
+			result.Checkins, result.Alerts, result.Apps, result.Tokens, result.Nonces, result.Failures)
 		return nil
 	}
 	return errors.New(adminUsage)

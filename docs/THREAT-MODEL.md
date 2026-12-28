@@ -123,7 +123,13 @@ v1 handles this in three ways, none of which fully solve it:
 
 The server stores posture reports, the names of apps with high-risk access or installed from outside Play, alert history, and AdGuard's DNS query log. It does not receive the full app inventory, location, contacts, or any device identifier other than the ID assigned at enrollment.
 
-Everything is deleted after the retention period, 90 days by default. ntfy keeps messages for 12 hours. Container logs are size-capped and contain no report bodies.
+Reports, alerts, the list of apps and the counts of refused requests are deleted after the retention period, 90 days by default. Three things are not deleted by age, and are stated here rather than hidden:
+
+- The device record (name, public key, enrollment time and address, last seen, last score) is kept for good, revoked or not, as the history of what was ever enrolled.
+- An alert that is still open (a failing item nobody has fixed, a phone that is still silent) is kept until it is resolved, because it describes the present, not the past.
+- Container logs are capped by size, not by age. They contain no report bodies.
+
+AdGuard's DNS query log starts with the same 90 days; after the first start that period is changed in AdGuard Home's own settings. ntfy keeps messages for 12 hours.
 
 ## Assumptions
 

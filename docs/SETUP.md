@@ -142,7 +142,7 @@ From release `0.1.0` the app opens on **Posture**: a score out of 100 and 13 ite
 
 1. **USB debugging.** Open homeshield with USB debugging still on. "USB debugging" and "Developer options" should be under "Needs attention", each with a red **Fail**. Note the "would be" figure on the score card. Tap the "USB debugging" item: Developer options should open. Turn USB debugging off there and press Back. The item should now be under "Passing" and the "would be" figure higher.
 2. **Private DNS.** Tap the "Private DNS" item. Network & internet should open; choose Private DNS there, pick "Private DNS provider hostname", enter `dns.google` and save. Press Back until you are in homeshield. The item should show **Fail** and the "would be" figure should be lower. Then set Private DNS back to **Automatic** and check that the item passes again.
-3. **VPN.** This one needs the server (milestone M6). With the tunnel up, always-on VPN on and "Block connections without VPN" on, both VPN items should pass and the score should no longer be held at 49. Switch the tunnel off in the WireGuard app: "VPN connected" should turn to **Fail** and the score should drop to 49.
+3. **VPN.** This one needs the server (milestone M6). With the tunnel up, always-on VPN on and "Block connections without VPN" on, both VPN items should pass and the score should no longer be held at 49. Switch the tunnel off in the WireGuard app: "VPN connected" should turn to **Fail** and the score should drop to 49. This holds with "Block connections without VPN" on as well: Android then gives apps no network at all, and the app reads that as a dropped tunnel, not as "no connection". (That reading was added in the Phase 4 review and has not been seen on a phone yet; if the item shows "Check manually" instead of Fail, tell me.) In airplane mode the item shows "Check manually", because there the app cannot tell.
 4. **Where each item takes you.** Tap each of the other items once and note any that opens the wrong page or only the main Settings page. Three were built from documentation and have not been tried on a Pixel: "Screen lock" (should open the screen lock chooser), "Play Protect scanning" (should open Play Protect) and "Security update" (should open System update).
 5. **Check manually.** For each item shown as **Check manually**, say what it is. With Advanced Protection on, "Play Protect scanning" should pass; "Block connections without VPN" is the one expected before M6.
 
@@ -647,13 +647,13 @@ docker compose up -d
 
 On the phone tap **Check in now** once, so it learns the new interval. Wait 30 minutes (after a restart the server gives phones that long before it blames them), then put the phone in airplane mode and leave it for 40 minutes. The second receiver (the laptop on the tunnel) should show `phone: no check-in for ...`. Take the phone out of airplane mode and open homeshield: `phone is back online` follows. **Then put both values back** (`3600` and `43200`) and run `docker compose up -d` again; with the short values, an ordinary night with the phone idle will raise alerts.
 
-**Check 12: old records are deleted.** The server deletes reports and alerts older than `HS_RETENTION_DAYS` (90) once a day. To see it without waiting 90 days: at least a day after enrolling, set `HS_RETENTION_DAYS=1` in `.env`, run `docker compose up -d`, then:
+**Check 12: old records are deleted.** The server deletes reports and alerts older than `HS_RETENTION_DAYS` (90) every hour, and once each time it starts. To see it without waiting 90 days: at least a day after enrolling, set `HS_RETENTION_DAYS=1` in `.env`, run `docker compose up -d`, then read what the server deleted as it started:
 
 ```bash
-scripts/admin.sh purge
+docker compose logs api | grep purged
 ```
 
-It prints how many check-ins and other records it deleted; with a day of reports behind it, the number of check-ins should be above zero. `scripts/admin.sh alerts` should no longer list anything older than a day. Put the value back to `90` and run `docker compose up -d`.
+The newest line says how many check-ins, alerts and other records went; with a day of reports behind it, `checkins` should be above zero. If there is no such line, nothing was old enough yet: the server writes it only when it deleted something. (`scripts/admin.sh purge` runs the same deletion by hand, but straight after a restart it prints zeros, because the start-up run has already done the work.) `scripts/admin.sh alerts` should no longer list anything older than a day, except an alert that is still open: a problem nobody has fixed stays listed however old it is. Put the value back to `90` and run `docker compose up -d`.
 
 ## What to report back for M11
 
@@ -663,5 +663,5 @@ It prints how many check-ins and other records it deleted; with a day of reports
 4. Check 10: did the alert arrive with the app open, and how long did it take with the app closed?
 5. Check 9: did `an app to review` arrive and name the package?
 6. Check 11: did the missed-check-in alert show on the second receiver, and "back online" afterwards?
-7. Check 12: the line `scripts/admin.sh purge` printed.
+7. Check 12: the newest `purged` line from the API log.
 8. Which of the three notifications in 16.2 you saw, if any, and whether each went away again.

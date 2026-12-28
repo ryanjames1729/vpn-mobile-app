@@ -23,6 +23,10 @@ class VpnActiveCheck : PostureCheck {
             VpnState.VPN -> pass("The active connection is a VPN. Android does not say which VPN app it is; see \"Always-on VPN is WireGuard\" below.")
             VpnState.NOT_VPN -> fail("The active connection is not a VPN.")
             VpnState.NO_NETWORK -> unknown("The phone has no connection right now, so there is nothing to check.")
+            VpnState.HELD_WITHOUT_VPN -> fail(
+                "The phone has a network but no VPN is up, and Android is giving this app no connection. " +
+                    "With \"Block connections without VPN\" on, that is what a dropped tunnel looks like: nothing leaks, and nothing gets through.",
+            )
         }
     }
 }

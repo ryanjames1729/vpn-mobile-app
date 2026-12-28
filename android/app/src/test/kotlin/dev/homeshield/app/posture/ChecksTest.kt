@@ -54,7 +54,26 @@ class ChecksTest {
         assertEquals(PostureState.PASS, state(check, FakePhoneState(vpn = Read.Ok(VpnState.VPN))))
         assertEquals(PostureState.FAIL, state(check, FakePhoneState(vpn = Read.Ok(VpnState.NOT_VPN))))
         assertEquals(PostureState.UNKNOWN, state(check, FakePhoneState(vpn = Read.Ok(VpnState.NO_NETWORK))))
+        assertEquals(PostureState.FAIL, state(check, FakePhoneState(vpn = Read.Ok(VpnState.HELD_WITHOUT_VPN))))
         assertEquals(PostureState.UNKNOWN, state(check, FakePhoneState(vpn = refused)))
+    }
+
+    @Test
+    fun `a tunnel that dropped behind the kill switch is a failure, not nothing to check`() {
+        val wifi = SeenNetwork(vpn = false, internet = true)
+        val tunnel = SeenNetwork(vpn = true, internet = true)
+        // Android gives this app a connection: it decides.
+        assertEquals(VpnState.VPN, vpnStateOf(tunnel, emptyList()))
+        assertEquals(VpnState.NOT_VPN, vpnStateOf(wifi, emptyList()))
+        assertEquals(VpnState.NOT_VPN, vpnStateOf(wifi, listOf(wifi, tunnel)))
+        // It gives none. The phone has Wi-Fi and no tunnel: traffic is being held.
+        assertEquals(VpnState.HELD_WITHOUT_VPN, vpnStateOf(null, listOf(wifi)))
+        // It gives none, but the tunnel is up: this app is only being kept quiet for now.
+        assertEquals(VpnState.VPN, vpnStateOf(null, listOf(wifi, tunnel)))
+        assertEquals(VpnState.VPN, vpnStateOf(null, listOf(tunnel)))
+        // The phone really has nothing: airplane mode.
+        assertEquals(VpnState.NO_NETWORK, vpnStateOf(null, emptyList()))
+        assertEquals(VpnState.NO_NETWORK, vpnStateOf(null, listOf(SeenNetwork(vpn = false, internet = false))))
     }
 
     @Test

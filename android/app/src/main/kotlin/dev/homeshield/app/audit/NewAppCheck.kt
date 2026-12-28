@@ -30,7 +30,6 @@ object NewAppCheck {
             Log.i(LOG_TAG, "new-app check: the app list looks incomplete, so it was not compared")
             return emptySet()
         }
-        store.save(outcome.store)
         var notified = false
         if (outcome.added.isNotEmpty()) {
             // The full audit is needed only now, to say where each new app came from.
@@ -38,6 +37,10 @@ object NewAppCheck {
             val notice = if (snapshot != null) NewApps.notice(outcome.added, snapshot) else null
             notified = notice != null && Notifications.newApps(context, notice)
         }
+        // The list is updated only once its new apps have been announced. If the notification could
+        // not be raised (notifications are off, or the audit could not be read), they stay new and
+        // are announced by a later run, not silently forgotten.
+        if (outcome.added.isEmpty() || notified) store.save(outcome.store)
         // Counts only, so the line is safe for the system log.
         Log.i(LOG_TAG, "new-app check: apps=${current.size} new=${outcome.added.size} notified=$notified")
         outcome.added

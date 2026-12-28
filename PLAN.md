@@ -446,6 +446,43 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 One fresh-context opus reviewer gets SCOPE.md and the full diff, nothing else. It reports bugs, missed acceptance checks and scope creep. I fix what it finds and summarize against SCOPE.md, including acceptance checks 15 and 16 (documents predate code, permissions justified, everything pinned).
 
+### Record (2026-12-28)
+
+Run early, at the owner's request, while M6 waits for Oracle capacity and M12 waits for the MacBook. The reviewer read SCOPE.md and the repository, not this plan. It ran the Go tests and shellcheck; it did not run the app's tests.
+
+**Its verdict:** no critical or high defect. Nothing built from "Not in v1", "Out of scope" or the hard limits; no accessibility service, no lock-screen overlay, no remote lock or wipe.
+
+**Found and fixed:**
+
+- With the kill switch on and the tunnel down, the app read "no network" and said nothing: no failing item, no "VPN is not connected" notice, and no check-in to complain about either. It now reads that state as a failing VPN. Not yet seen on the phone (VERIFICATION.md).
+- The release workflow gave its repository-write token to every step, including the Gradle build. Only the two steps that talk to GitHub get it now.
+- The purge deleted alerts that were still open once they passed retention, so a long-standing problem dropped off the list and its "back to normal" note was lost. The newest open alert of each kind is now kept until resolved. Two new tests, both shown to fail against the old query.
+- `admin purge` did not print alerts or app records. SETUP check 12 said the purge runs daily and told the owner to read a command that prints zeros after a restart; it now says hourly and at start-up, and reads the API log.
+- The threat model said everything is deleted after retention. Device records, open alerts and container logs are not; it now says so. `.env.example` implied the DNS log follows `HS_RETENTION_DAYS` for good; it does only at first start.
+- The permission check compared only the last part of a name, so `com.example.INTERNET` would have passed as `INTERNET`. It now drops only Android's prefix and the app's own.
+- The new-app snapshot was saved before the notification was raised, so a notification that failed was never retried. Saved after, now.
+- A reset could run while a check-in was in flight, which could then write its result back. Reset now waits for it.
+- ARCHITECTURE said the Oracle VM gets a host firewall rule; SETUP adds none (Docker opens the port). The table now matches SETUP.
+- Acceptance check 14 planted a generic key and token, not this project's secrets. Adding ours showed the scanner missing the `.env` passwords about one run in five. Two project rules added; 100 consecutive runs pass.
+
+**Found, not changed (decisions for the owner, in LATER.md):** medium-severity items never alert; an empty Private DNS setting counts as a pass; the Diagnostics tab and its hourly heartbeat are still in release builds.
+
+**Against SCOPE.md's acceptance checks:**
+
+| Check | State |
+|---|---|
+| 1 to 4 (tunnel, DNS, nothing else exposed, kill switch) | Passing in CI on x86 and arm64. Not yet on a real server: Oracle has no capacity |
+| 5 (repeat on the MacBook) | Not met. M12 is paused and the migration checklist is not written |
+| 6 (signed APK installs under Advanced Protection) | Met on the Pixel |
+| 7 (posture items change and deep-link) | Mostly met on the Pixel: USB debugging and Private DNS read as passing once put right, and every item opened a fitting Settings page. Not reported: that the two showed Fail beforehand. The two VPN items need the server |
+| 8 (app audit matches Settings) | Met on the Pixel |
+| 9 (new app noticed) | App half met on the Pixel with the app open; with the app closed not reported. Server half met on the emulator only |
+| 10 to 12 (alert on drop, missed check-in, purge) | Met in the server's tests and on the emulator. Not yet on a real server and phone |
+| 13 (tag produces a verifiable signed release) | Met; releases 0.0.1, 0.0.2 and 0.3.0 |
+| 14 (CI fails on a planted secret) | Met by the self-test on every run, now including this project's own secrets |
+| 15 (threat model predates code; permissions justified) | Met: THREAT-MODEL.md was committed at 82c3534, five minutes before the first code commit f14edb5. The release APK asks for 10 permissions, all in ARCHITECTURE section 8.2, checked by CI |
+| 16 (everything pinned; Dependabot) | Met: `scripts/check-pins.sh` passes; Dependabot covers GitHub Actions, Gradle, Docker, Compose and Go |
+
 ## Session and model notes
 
 - This plan and M1 suit the current model. From M2 on, `/model opusplan` puts implementation on Sonnet and is the cheaper choice.
