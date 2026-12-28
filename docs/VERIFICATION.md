@@ -225,3 +225,14 @@ Also seen:
 - Root indicators: none, as expected on a stock phone.
 - `private_dns_mode` reads as empty when the setting has never been changed.
 - `adb_enabled`, `adb_wifi_enabled` and `development_settings_enabled` all read `0` in every run so far. They have not yet been read on this phone while switched on; acceptance check 7 does that (SETUP.md, "The Posture screen"). On the CI emulator `adb_enabled` reads `0` even with `adb` connected and `development_settings_enabled` has no value, so an emulator says nothing about how a retail phone stores them.
+
+## Device results from release `0.3.0` (2026-12-28)
+
+Reported by the owner from the Pixel 8 Pro, Advanced Protection on, no VPN yet.
+
+- **Row 4 is answered: the accessibility reading works.** A service switched on in Settings appeared in the Accessibility card and left it when switched off. So the two entries seen in Settings in the first run (Gemini, Verizon Protect) were not accessibility services that are switched on.
+- **Row 5: the app-op rule agrees with Settings.** All seven high-risk access cards matched what Settings shows, by the owner's comparison.
+- **Row 3 is unchanged:** no device admin is switched on, so it is still not shown that another app's admin would be visible.
+- Posture: score 49, held there by "VPN connected" (critical) failing; without that limit 86. "Block connections without VPN" reads as "check manually" with no VPN configured, as predicted. USB debugging and Private DNS read as passing once put right, and every item opened a fitting Settings page.
+- A new app installed with `adb` while homeshield was open raised the notification, was labelled as sideloaded, and the notification opened the Apps tab. Not reported: the same with homeshield closed (the 15-minute background job).
+- The one app installed by Chrome is a home-screen shortcut (a web app).

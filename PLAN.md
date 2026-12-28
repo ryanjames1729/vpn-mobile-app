@@ -264,7 +264,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 ### M9. Posture screen
 - [x] Built and checked in CI (2026-12-25)
-- [ ] Acceptance check 7 on the Pixel ("Needs you" below). The VPN part of it waits on M6's deployment
+- [x] Acceptance check 7 on the Pixel, the parts that need no server (2026-12-28, release `0.3.0`): score 49, "would be 86", with 11 passing, "VPN connected" needing attention and "Block connections without VPN" to check by hand, all as expected with no VPN yet. USB debugging and Private DNS pass once put right, and no item opened a wrong Settings page. The owner did not say in so many words that the two items showed Fail while switched on
+- [ ] The VPN part of check 7 (step 3) waits on M6's deployment
 
 **Checked:**
 - Unit tests: 40 new ones (71 in the app now). Every check is run against a made-up phone for each value it can meet: the passing value, the failing value, no value, an unrecognised value and a refused read. Scoring: the weights, rounding down, unknown items left out, the cap at 49, and no score when nothing is readable.
@@ -311,7 +312,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 ### M10. App audit
 - [x] Built and checked in CI (2026-12-25)
-- [ ] Acceptance check 8 and the local half of check 9 on the Pixel ("Needs you" below)
+- [x] Acceptance check 8 and the local half of check 9 on the Pixel (2026-12-28, release `0.3.0`): all seven cards match Settings; an accessibility service switched on appeared in its card and left it when switched off, so that reading works; an app installed with `adb` raised the notification, was marked as sideloaded, and the notification opened the Apps tab. The app installed by Chrome is a home-screen shortcut the owner made
+- [ ] The background new-app test (step 5 of the M10 section: app closed, notification within about 15 minutes) was not reported
 
 **Checked:**
 - Unit tests: 37 new ones (108 in the app now), all against a made-up phone. For each of the four app-op kinds: an app is listed when its mode is "allowed" or "default with the permission granted", and not when it only asked or was switched off. Accessibility is read two ways and joined. Where an app came from: Play, preinstalled, a file, `adb`, another installer (named), and no record.

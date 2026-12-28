@@ -230,7 +230,7 @@ Give it a passphrase. This makes two files; `homeshield-oracle.pub` is the publi
 3. Name: `homeshield`.
 4. **Image**: Canonical Ubuntu 24.04.
 5. **Shape**: Ampere, `VM.Standard.A1.Flex`, with **1 OCPU and 6 GB memory**. The free allowance is 2 OCPU and 12 GB in total; this uses half and is far more than the stack needs.
-6. **Networking**: create a new virtual cloud network and public subnet, and assign a public IPv4 address.
+6. **Networking**: the VM needs a public address, and Oracle only allows one in a **public subnet**. Under "Primary network" choose **Create new virtual cloud network**, and under "Subnet" choose **Create new public subnet**. Only then can the **Automatically assign public IPv4 address** switch be turned on; turn it on. If the switch is grey with the warning "You must select a public subnet", the subnet chosen above it is a private one or none is chosen yet. If the form offers no way to create a public subnet, leave it, go to **Networking**, **Virtual cloud networks**, **Start VCN Wizard**, **Create VCN with Internet Connectivity**, accept the defaults, then come back to Create instance and pick that network and its **public** subnet.
 7. **SSH keys**: paste the contents of `~/.ssh/homeshield-oracle.pub`.
 8. Leave the boot volume at its default size. Create.
 
