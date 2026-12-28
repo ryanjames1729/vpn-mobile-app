@@ -424,6 +424,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 ### M12. Move to the MacBook
 - [ ] Done
+- Paused at the owner's request (2026-12-28) until the MacBook is available. The Oracle server is the server until then.
 
 **Goal:** the same stack at home, and the cloud VM gone. Starts when the MacBook arrives; everything before it is usable without it.
 
