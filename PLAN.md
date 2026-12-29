@@ -165,6 +165,7 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 ### M6. First deployment on Oracle Cloud
 - [x] Guide and `doctor.sh` written and checked in CI (2026-12-24)
 - [ ] Deployment and acceptance checks 1 to 4 on Ryan's side ("Needs you" below); the milestone is not closed until these are in
+- Paused at the owner's request (2026-12-29). Oracle returned "Out of capacity" for the free ARM shape in every availability domain on two days running. The owner chose to wait for the MacBook, expected in about a week, instead of paying for a server in between. Until a server exists, everything that needs one stays open: acceptance checks 1 to 4, the two VPN posture items in check 7, the server half of check 9, and checks 10 to 12 on real hardware.
 
 **Checked so far:** `doctor.sh` reports a healthy stack as clean and reports a stopped AdGuard and a deleted firewall as problems (in `defaults.sh`, 13 checks). All server tests now also run on arm64 runners, the VM's architecture: 72 checks with the kernel's WireGuard, 72 with the userspace fallback, 13 from a fresh copy with real DNS.
 
@@ -426,7 +427,8 @@ Order is chosen so the things only you can test (the phone, the cloud VM) start 
 
 ### M12. Move to the MacBook
 - [ ] Done
-- Paused at the owner's request (2026-12-28) until the MacBook is available. The Oracle server is the server until then.
+- Paused at the owner's request (2026-12-28) until the MacBook is available.
+- 2026-12-29: the Oracle deployment (M6) is paused too, so the MacBook will probably be the first server, not the second. To settle when M12 starts: acceptance check 5 asks for checks 1 to 4 to be repeated on the MacBook from a migration checklist. With no Oracle server to migrate from, it becomes checks 1 to 4 done once, on the MacBook, and the migration checklist is not needed. That is a change to SCOPE.md and needs the owner's yes.
 
 **Goal:** the same stack at home, and the cloud VM gone. Starts when the MacBook arrives; everything before it is usable without it.
 
