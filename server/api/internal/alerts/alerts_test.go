@@ -40,8 +40,12 @@ func TestItemTransitions(t *testing.T) {
 	}{
 		{"pass", "fail", "critical", false, PriorityUrgent, false},
 		{"pass", "fail", "high", false, PriorityHigh, false},
-		{"pass", "fail", "medium", false, 0, false},
+		{"pass", "fail", "medium", false, PriorityDefault, false},
+		{"unknown", "fail", "medium", false, PriorityDefault, false},
+		{"unknown", "fail", "medium", true, 0, false},
+		{"fail", "pass", "medium", true, PriorityLow, true},
 		{"pass", "fail", "low", false, 0, false},
+		{"pass", "fail", "", false, 0, false},
 		{"unknown", "fail", "high", false, PriorityHigh, false},
 		{"unknown", "fail", "high", true, 0, false}, // fail, unknown, fail: already open
 		{"fail", "fail", "critical", true, 0, false},
@@ -94,7 +98,8 @@ func TestANewCheckIsABaselineNotAnAlert(t *testing.T) {
 }
 
 func TestScoreDrop(t *testing.T) {
-	medium := func(state string) []Item { return []Item{{"backup", state, "medium"}} }
+	// A low item raises no alert of its own, so only the score rule can fire.
+	minor := func(state string) []Item { return []Item{{"backup", state, "low"}} }
 	for _, c := range []struct {
 		before, after int
 		want          bool
@@ -105,7 +110,7 @@ func TestScoreDrop(t *testing.T) {
 		{80, 90, false},
 		{80, 80, false},
 	} {
-		out := Evaluate("pixel", known(c.before, medium("pass")...), Report{Score: c.after, Items: medium("fail")}, now)
+		out := Evaluate("pixel", known(c.before, minor("pass")...), Report{Score: c.after, Items: minor("fail")}, now)
 		if got := len(out.Alerts) == 1; got != c.want {
 			t.Errorf("%d to %d: alerts %+v, want one: %v", c.before, c.after, out.Alerts, c.want)
 			continue
@@ -119,8 +124,12 @@ func TestScoreDrop(t *testing.T) {
 		}
 	}
 
-	// When a serious item is behind the fall, its alert says the score: one push, not two.
-	out := Evaluate("pixel", known(90, Item{"lock", "pass", "critical"}), Report{Score: 50, Items: []Item{{"lock", "fail", "critical"}}}, now)
+	// When an item alert is behind the fall, it says the score: one push, not two.
+	out := Evaluate("pixel", known(90, Item{"dns", "pass", "medium"}), Report{Score: 50, Items: []Item{{"dns", "fail", "medium"}}}, now)
+	if len(out.Alerts) != 1 || out.Alerts[0].Key != "dns" || out.Alerts[0].Priority != PriorityDefault || !strings.Contains(out.Alerts[0].Body, "Score: 50, was 90") {
+		t.Errorf("medium item and score together: %+v", out.Alerts)
+	}
+	out = Evaluate("pixel", known(90, Item{"lock", "pass", "critical"}), Report{Score: 50, Items: []Item{{"lock", "fail", "critical"}}}, now)
 	if len(out.Alerts) != 1 || out.Alerts[0].Key != "lock" || !strings.Contains(out.Alerts[0].Body, "Score: 50, was 90") {
 		t.Errorf("item and score together: %+v", out.Alerts)
 	}

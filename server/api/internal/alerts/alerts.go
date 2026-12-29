@@ -124,13 +124,10 @@ func Evaluate(device string, prev Previous, r Report, now time.Time) Outcome {
 		switch {
 		case !known:
 			// A check this device has not reported before: baseline.
-		case item.State == "fail" && before.State != "fail" && serious(item.Severity) && !prev.OpenPosture[item.ID]:
+		case item.State == "fail" && before.State != "fail" && failPriority(item.Severity) != 0 && !prev.OpenPosture[item.ID]:
 			// (An item that went fail, unknown, fail still has its first
 			// alert open; it is not raised a second time.)
-			priority := PriorityHigh
-			if item.Severity == "critical" {
-				priority = PriorityUrgent
-			}
+			priority := failPriority(item.Severity)
 			out.Alerts = append(out.Alerts, Alert{
 				Rule:     RulePostureDrop,
 				Key:      item.ID,
@@ -152,16 +149,17 @@ func Evaluate(device string, prev Previous, r Report, now time.Time) Outcome {
 			})
 		}
 	}
-	// A fall in the score with no serious item behind it: several smaller
-	// checks failed, or could no longer be read. When an item alert was
-	// raised from this report, it already says the score.
+	// A fall in the score with no item alert behind it: checks that do not
+	// alert by themselves failed, or checks that passed could no longer be
+	// read. When an item alert was raised from this report, it already says
+	// the score.
 	if itemAlerts == 0 && prev.Score-r.Score >= ScoreDrop {
 		out.Alerts = append(out.Alerts, Alert{
 			Rule:     RulePostureDrop,
 			Key:      "score",
 			Priority: PriorityHigh,
 			Title:    fmt.Sprintf("%s: score fell from %d to %d", device, prev.Score, r.Score),
-			Body:     "No critical or high check failed; several smaller ones did, or could not be read. Open the homeshield app to see which.",
+			Body:     "No single check went from passing to failing. Checks that used to pass could no longer be read, or minor ones failed. Open the homeshield app to see which.",
 		})
 	}
 
@@ -171,7 +169,21 @@ func Evaluate(device string, prev Previous, r Report, now time.Time) Outcome {
 	return out
 }
 
-func serious(severity string) bool { return severity == "critical" || severity == "high" }
+// failPriority is how loudly an item of this severity is announced when it
+// starts to fail, or 0 when it is not announced by itself. A medium item
+// (Private DNS, Developer options) moves the score by a few points only, far
+// short of ScoreDrop, so without an alert of its own it would fail silently.
+func failPriority(severity string) int {
+	switch severity {
+	case "critical":
+		return PriorityUrgent
+	case "high":
+		return PriorityHigh
+	case "medium":
+		return PriorityDefault
+	}
+	return 0
+}
 
 // appAlert builds the one alert for every app that is new in this report or
 // has gained a kind of access. One alert, however many apps: a phone restore

@@ -517,9 +517,9 @@ The full history, 90 days of it, is on the server whatever the receivers saw: `s
 
 | Alert | Meaning | What to do |
 |---|---|---|
-| `NAME: CHECK now fails` | A critical or high check went from passing to failing | Open the homeshield app; it explains the check and links to the setting |
+| `NAME: CHECK now fails` | A check went from passing to failing. Critical and high checks arrive loudly; a medium one (Developer options, Private DNS) arrives as an ordinary notification | Open the homeshield app; it explains the check and links to the setting |
 | `NAME: CHECK recovered` | The same check passes again | Nothing |
-| `NAME: score fell from A to B` | Several smaller checks failed, or could not be read | Open the homeshield app |
+| `NAME: score fell from A to B` | The score dropped by 10 or more and no single check went from passing to failing: checks that used to pass could no longer be read | Open the homeshield app |
 | `NAME: an app to review` / `N apps to review` | An app with sensitive access, or installed from outside the Play Store, is new, or an app gained such access | If you did not install it or grant that, remove the app |
 | `NAME: no check-in for ...` | The phone has not reported for 12 hours. Repeats daily | Phone off, without signal, or the VPN is down? If you do not know where the phone is, section 15 |
 | `NAME is back online` | It reported again | Nothing |
@@ -635,7 +635,7 @@ Three notifications come from the app, not from the server, because they are abo
 
 ### 16.3 Acceptance checks 9 (the server half), 10, 11 and 12
 
-**Check 10: a posture drop reaches you.** Turn **USB debugging** on (Developer options), then open homeshield. Within a minute or so an alert `phone: usb_debugging now fails` should arrive through ntfy on the phone and on the second receiver. Turn USB debugging off again and open homeshield: `phone: usb_debugging recovered` follows. Then try it without opening the app: turn USB debugging on and leave the phone alone. The alert should arrive within about 15 minutes, when the app's background check next runs; Android may take longer on an idle phone. Note how long it took.
+**Check 10: a posture drop reaches you.** Turn **USB debugging** on (Developer options), then open homeshield. Within a minute or so an alert `phone: usb_debugging now fails` should arrive through ntfy on the phone and on the second receiver. If Developer options were off before, a second, quieter alert `phone: developer_options now fails` comes with it; that one is a medium check. Turn USB debugging off again and open homeshield: `phone: usb_debugging recovered` follows. Then try it without opening the app: turn USB debugging on and leave the phone alone. The alert should arrive within about 15 minutes, when the app's background check next runs; Android may take longer on an idle phone. Note how long it took.
 
 **Check 9, server half: a sideloaded app reaches you.** Repeat the new-app test from the M10 section (install a harmless APK with `adb install`). Besides the app's own notification, an alert `phone: an app to review` should arrive through ntfy, naming the package.
 

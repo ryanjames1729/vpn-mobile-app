@@ -465,7 +465,9 @@ Run early, at the owner's request, while M6 waits for Oracle capacity and M12 wa
 - ARCHITECTURE said the Oracle VM gets a host firewall rule; SETUP adds none (Docker opens the port). The table now matches SETUP.
 - Acceptance check 14 planted a generic key and token, not this project's secrets. Adding ours showed the scanner missing the `.env` passwords about one run in five. Two project rules added; 100 consecutive runs pass.
 
-**Found, not changed (decisions for the owner, in LATER.md):** medium-severity items never alert; an empty Private DNS setting counts as a pass; the Diagnostics tab and its hourly heartbeat are still in release builds.
+**Found and decided by the owner (2026-12-29):** medium-severity items (Developer options, Private DNS) never alerted, because one moves the score by a few points only. They now raise a default-priority alert when they start to fail, with the usual "recovered" note.
+
+**Found, not changed (in LATER.md):** an empty Private DNS setting counts as a pass; the Diagnostics tab and its hourly heartbeat are still in release builds.
 
 **Against SCOPE.md's acceptance checks:**
 

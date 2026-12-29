@@ -345,7 +345,7 @@ Evaluated on the server at each check-in, plus a watchdog timer for silence. The
 
 | Rule | Fires when | Priority | Repeats |
 |---|---|---|---|
-| `posture_drop` | An item of severity critical or high goes from pass (or unknown) to fail, or the score falls by 10 or more since the previous report | High; urgent for critical items | Once per transition. A low-priority "recovered" note when it passes again |
+| `posture_drop` | An item of severity critical, high or medium goes from pass (or unknown) to fail, or the score falls by 10 or more since the previous report with no such item behind it | Urgent for a critical item, high for a high one, default for a medium one (added after the Phase 4 review: a medium item moves the score by a few points only, so it used to fail without a word); high for the score alone | Once per transition. A low-priority "recovered" note when it passes again |
 | `risky_app_new` | A package appears in `risky` that was not there before, or gains a new kind of access | High | Once per package and access set |
 | `missed_checkin` | No report for longer than `HS_MISSED_CHECKIN_SECONDS` | High | Once, then every 24 hours while silent. A "back online" note on return |
 | `device_event` | A device is enrolled or revoked | Default | Once |

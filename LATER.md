@@ -85,7 +85,6 @@ If any of these are asked for, the answer is that they need OS-level changes.
 
 2026-12-28, Phase 4 review. Found by the reviewer, left as they are, for the owner to decide:
 
-- Medium-severity posture items (Private DNS provider, Developer options, Play Protect) never raise an alert. Each moves the score by about 4 points, and the rule alerts on a critical or high item failing or a drop of 10 or more. A default-priority alert for a medium item turning to fail would close this; it was left out at M8 to keep alerts rare.
 - An empty Private DNS setting counts as a pass, because that is what the phone reports when the setting was never touched and Android's default (automatic) applies. A phone where the value cannot be read looks the same.
 - The Diagnostics tab and its hourly heartbeat job are still in release builds. They exist to read facts off the real phone (M3) and to measure how often Android runs background work. Once the full-day cadence has been read, both can go, along with one WorkManager job.
 - Remove the `smoke` build type's need for the Local Network permission, or add the permission to the release build, once it is known from the Pixel whether the tunnel is exempt from Android 17's local network rule.
